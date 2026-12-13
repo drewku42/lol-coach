@@ -2,3 +2,6 @@ node_modules/
 .env
 config.json
 *.log
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+

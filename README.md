@@ -27,6 +27,15 @@ Coaching here is a loop rather than a one-off report:
 The plan is stored in `~/.config/lol-coach/plan.json` and shared by the Claude Code plugin and the
 web app.
 
+## Desktop app (Tauri 2 + Rust)
+
+A lightweight native desktop companion lives in [`desktop/`](desktop/README.md). It uses Tauri 2
+(native OS webview, no Chromium/Electron) with a pure Rust backend that shares `~/.config/lol-coach/`
+and `~/.cache/lol-coach/` with the plugin, adds in-app Riot API key setup, system tray mode,
+ward-drought analysis, and local League Client (LCU) lockfile detection for automatic post-game
+notifications. Cross-platform Windows, macOS, and Linux installers build via
+[`.github/workflows/desktop.yml`](.github/workflows/desktop.yml).
+
 ## Web app
 
 A local dashboard and visual game review, with no AI required:
