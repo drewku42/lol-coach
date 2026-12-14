@@ -55,6 +55,28 @@ pub struct LivePlayerGold {
     pub item_ids: Vec<i64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveObjectives {
+    pub ally_dragons: i64,
+    pub enemy_dragons: i64,
+    pub ally_grubs: i64,
+    pub enemy_grubs: i64,
+    pub ally_barons: i64,
+    pub enemy_barons: i64,
+    pub ally_towers: i64,
+    pub enemy_towers: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soul_status: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveTempo {
+    pub label: String,
+    pub favorable: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveHudSnapshot {
@@ -84,6 +106,16 @@ pub struct LiveHudSnapshot {
     pub team_gold_diff: i64,
     pub lane_gold_diff: Option<i64>,
     pub lane_opponent: Option<String>,
+    pub my_completed_items: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opp_completed_items: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_spike_label: Option<String>,
+    pub kill_streak: i64,
+    pub shutdown_gold: i64,
+    pub objectives: LiveObjectives,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<LiveTempo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub man_advantage: Option<String>,
     pub next_buy: Option<LiveNextBuy>,
@@ -383,8 +415,9 @@ pub fn parse_live_payload(
         .to_string();
     let my_role = norm_pos(me_row["position"].as_str().unwrap_or("")).to_string();
 
-    let item_value_of = |p: &Value| -> (i64, Vec<i64>) {
+    let item_value_of = |p: &Value| -> (i64, Vec<i64>, i64) {
         let mut ids = Vec::new();
+        let mut completed = 0i64;
         let total = p["items"]
             .as_array()
             .map(|items| {
@@ -399,25 +432,33 @@ pub fn parse_live_payload(
                         let price = it["price"].as_i64().unwrap_or(0);
                         let count = it["count"].as_i64().unwrap_or(1).max(1);
                         let unit = static_data.item_gold.get(&id).copied().unwrap_or(price);
+                        if unit >= 2200 {
+                            completed += count;
+                        }
                         unit * count
                     })
                     .sum()
             })
             .unwrap_or(0);
-        (total, ids)
+        (total, ids, completed)
     };
 
     let mut allies = Vec::new();
     let mut enemies = Vec::new();
+    let mut ally_names: Vec<String> = Vec::new();
+    let mut enemy_names: Vec<String> = Vec::new();
     let mut ally_gold = 0i64;
     let mut enemy_gold = 0i64;
     let mut my_item_gold = 0i64;
+    let mut my_completed_items = 0i64;
     let mut my_item_ids: Vec<i64> = Vec::new();
     let mut lane_opp_gold: Option<i64> = None;
     let mut lane_opp_name: Option<String> = None;
+    let mut opp_completed_items: Option<i64> = None;
     let mut alive_allies = 0usize;
     let mut alive_enemies = 0usize;
     let mut min_enemy_respawn: Option<f64> = None;
+    let mut min_ally_respawn: Option<f64> = None;
     let mut control_ward_stack = 0i64;
 
     for p in players {
@@ -426,11 +467,23 @@ pub fn parse_live_payload(
         let champ = p["championName"].as_str().unwrap_or("?").to_string();
         let is_dead = p["isDead"].as_bool().unwrap_or(false);
         let respawn = p["respawnTimer"].as_f64().unwrap_or(0.0);
-        let (ig, ids) = item_value_of(p);
+        let (ig, ids, completed) = item_value_of(p);
         let sc = &p["scores"];
         let is_me = std::ptr::eq(p, me_row);
+        let p_names: Vec<String> = [
+            p["riotIdGameName"].as_str(),
+            p["summonerName"].as_str(),
+            p["riotId"].as_str(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_lowercase())
+        .collect();
+
         if is_me {
             my_item_gold = ig;
+            my_completed_items = completed;
             my_item_ids = ids.clone();
             if let Some(items) = p["items"].as_array() {
                 for it in items {
@@ -453,12 +506,19 @@ pub fn parse_live_payload(
         };
         if team == my_team {
             ally_gold += ig;
+            ally_names.extend(p_names);
             if !is_dead {
                 alive_allies += 1;
+            } else if respawn >= 4.0 {
+                min_ally_respawn = Some(match min_ally_respawn {
+                    Some(cur) => cur.min(respawn),
+                    None => respawn,
+                });
             }
             allies.push(row);
         } else {
             enemy_gold += ig;
+            enemy_names.extend(p_names);
             if !is_dead {
                 alive_enemies += 1;
             } else if respawn >= 4.0 {
@@ -470,16 +530,34 @@ pub fn parse_live_payload(
             if !my_role.is_empty() && pos == my_role {
                 lane_opp_gold = Some(ig);
                 lane_opp_name = Some(champ);
+                opp_completed_items = Some(completed);
             }
             enemies.push(row);
         }
     }
 
-    let man_advantage = if enemies.len() >= 2 && alive_allies > alive_enemies {
-        min_enemy_respawn.map(|sec| format!("{alive_allies}v{alive_enemies} · {}s", sec.round() as i64))
+    let tempo = if enemies.len() >= 2 && alive_allies > alive_enemies {
+        min_enemy_respawn.map(|sec| LiveTempo {
+            label: format!("{alive_allies}v{alive_enemies} · {}s", sec.round() as i64),
+            favorable: true,
+        })
+    } else if allies.len() >= 2 && alive_enemies > alive_allies {
+        min_ally_respawn.map(|sec| LiveTempo {
+            label: format!("{alive_allies}v{alive_enemies} · {}s", sec.round() as i64),
+            favorable: false,
+        })
     } else {
         None
     };
+    let man_advantage = tempo.as_ref().filter(|t| t.favorable).map(|t| t.label.clone());
+
+    let item_spike_label = opp_completed_items.and_then(|opp| {
+        if my_completed_items > 0 || opp > 0 {
+            Some(format!("{my_completed_items}v{opp}"))
+        } else {
+            None
+        }
+    });
 
     let scores = &me_row["scores"];
     let kills = scores["kills"].as_i64().unwrap_or(0);
@@ -506,31 +584,133 @@ pub fn parse_live_payload(
     let lane_gold_diff = lane_opp_gold.map(|og| (my_item_gold + current_gold) - og);
     let team_gold_diff = ally_gold - enemy_gold;
 
-    // Count exact early (<14m) and mid (14-25m) deaths from live ChampionKill events when present.
+    // Scan live match events for exact early/mid deaths, unbroken kill streak, and objective counts.
     let mut ev_early_deaths = 0i64;
     let mut ev_mid_deaths = 0i64;
     let mut has_kill_events = false;
+    let mut kill_streak = 0i64;
+    let mut objectives = LiveObjectives::default();
+
     let me_summoner = me_row["summonerName"].as_str().unwrap_or("");
     let me_game_name = me_row["riotIdGameName"].as_str().unwrap_or(my_name);
+    let is_me_name = |name: &str| -> bool {
+        !name.is_empty()
+            && ((!me_game_name.is_empty() && name.eq_ignore_ascii_case(me_game_name))
+                || (!me_summoner.is_empty() && name.eq_ignore_ascii_case(me_summoner))
+                || (!my_riot_id.is_empty() && name.eq_ignore_ascii_case(my_riot_id)))
+    };
+    let is_ally_killer = |name: &str| -> Option<bool> {
+        let lower = name.trim().to_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        if ally_names.iter().any(|n| n == &lower) {
+            Some(true)
+        } else if enemy_names.iter().any(|n| n == &lower) {
+            Some(false)
+        } else {
+            None
+        }
+    };
+
     if let Some(evs) = data["events"]["Events"].as_array() {
         for ev in evs {
-            if ev["EventName"].as_str() == Some("ChampionKill") {
-                has_kill_events = true;
-                let victim = ev["VictimName"].as_str().unwrap_or("");
-                let is_me_victim = (!me_game_name.is_empty() && victim.eq_ignore_ascii_case(me_game_name))
-                    || (!me_summoner.is_empty() && victim.eq_ignore_ascii_case(me_summoner))
-                    || (!my_riot_id.is_empty() && victim.eq_ignore_ascii_case(my_riot_id));
-                if is_me_victim {
-                    let t = ev["EventTime"].as_f64().unwrap_or(0.0);
-                    if t <= 840.0 {
-                        ev_early_deaths += 1;
-                    } else if t <= 1500.0 {
-                        ev_mid_deaths += 1;
+            let kind = ev["EventName"].as_str().unwrap_or("");
+            match kind {
+                "ChampionKill" => {
+                    has_kill_events = true;
+                    let killer = ev["KillerName"].as_str().unwrap_or("");
+                    let victim = ev["VictimName"].as_str().unwrap_or("");
+                    if is_me_name(killer) {
+                        kill_streak += 1;
+                    }
+                    if is_me_name(victim) {
+                        kill_streak = 0;
+                        let t = ev["EventTime"].as_f64().unwrap_or(0.0);
+                        if t <= 840.0 {
+                            ev_early_deaths += 1;
+                        } else if t <= 1500.0 {
+                            ev_mid_deaths += 1;
+                        }
                     }
                 }
+                "DragonKill" => {
+                    if let Some(ally) = is_ally_killer(ev["KillerName"].as_str().unwrap_or("")) {
+                        if ally {
+                            objectives.ally_dragons += 1;
+                        } else {
+                            objectives.enemy_dragons += 1;
+                        }
+                    }
+                }
+                "HordeKill" => {
+                    if let Some(ally) = is_ally_killer(ev["KillerName"].as_str().unwrap_or("")) {
+                        if ally {
+                            objectives.ally_grubs += 1;
+                        } else {
+                            objectives.enemy_grubs += 1;
+                        }
+                    }
+                }
+                "BaronKill" => {
+                    if let Some(ally) = is_ally_killer(ev["KillerName"].as_str().unwrap_or("")) {
+                        if ally {
+                            objectives.ally_barons += 1;
+                        } else {
+                            objectives.enemy_barons += 1;
+                        }
+                    }
+                }
+                "TurretKilled" => {
+                    let turret = ev["TurretKilled"].as_str().unwrap_or("");
+                    if let Some(ally) = is_ally_killer(ev["KillerName"].as_str().unwrap_or("")) {
+                        if ally {
+                            objectives.ally_towers += 1;
+                        } else {
+                            objectives.enemy_towers += 1;
+                        }
+                    } else if turret.contains("_T1_") {
+                        // Blue (ORDER) turret destroyed by CHAOS
+                        if my_team == "CHAOS" {
+                            objectives.ally_towers += 1;
+                        } else {
+                            objectives.enemy_towers += 1;
+                        }
+                    } else if turret.contains("_T2_") {
+                        // Red (CHAOS) turret destroyed by ORDER
+                        if my_team == "ORDER" {
+                            objectives.ally_towers += 1;
+                        } else {
+                            objectives.enemy_towers += 1;
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
+
+    objectives.soul_status = if objectives.ally_dragons >= 4 {
+        Some("ALLY SOUL".into())
+    } else if objectives.enemy_dragons >= 4 {
+        Some("ENEMY SOUL".into())
+    } else if objectives.ally_dragons == 3 {
+        Some("SOUL PT".into())
+    } else if objectives.enemy_dragons == 3 {
+        Some("ENEMY SOUL PT".into())
+    } else {
+        None
+    };
+
+    let shutdown_gold = match kill_streak {
+        0..=2 => 0,
+        3 => 450,
+        4 => 600,
+        5 => 700,
+        6 => 800,
+        _ => 1000,
+    };
+
     let early_deaths_live = if has_kill_events || game_time > 840.0 {
         if has_kill_events { ev_early_deaths } else { deaths }
     } else {
@@ -618,6 +798,13 @@ pub fn parse_live_payload(
         team_gold_diff,
         lane_gold_diff,
         lane_opponent: lane_opp_name,
+        my_completed_items,
+        opp_completed_items,
+        item_spike_label,
+        kill_streak,
+        shutdown_gold,
+        objectives,
+        tempo,
         man_advantage,
         next_buy,
         focuses,
@@ -780,6 +967,26 @@ pub fn mock_snapshot(scenario: &str) -> LiveHudSnapshot {
                 team_gold_diff: 500,
                 lane_gold_diff: Some(850),
                 lane_opponent: Some("Jinx".into()),
+                my_completed_items: 2,
+                opp_completed_items: Some(2),
+                item_spike_label: Some("2v2".into()),
+                kill_streak: 2,
+                shutdown_gold: 0,
+                objectives: LiveObjectives {
+                    ally_dragons: 2,
+                    enemy_dragons: 1,
+                    ally_grubs: 3,
+                    enemy_grubs: 3,
+                    ally_barons: 0,
+                    enemy_barons: 0,
+                    ally_towers: 3,
+                    enemy_towers: 2,
+                    soul_status: None,
+                },
+                tempo: Some(LiveTempo {
+                    label: "4v5 · 16s".into(),
+                    favorable: false,
+                }),
                 man_advantage: None,
                 next_buy,
                 focuses: vec![
@@ -834,6 +1041,23 @@ pub fn mock_snapshot(scenario: &str) -> LiveHudSnapshot {
                 team_gold_diff: 1100,
                 lane_gold_diff: Some(920),
                 lane_opponent: Some("Smolder".into()),
+                my_completed_items: 1,
+                opp_completed_items: Some(1),
+                item_spike_label: Some("1v1".into()),
+                kill_streak: 3,
+                shutdown_gold: 450,
+                objectives: LiveObjectives {
+                    ally_dragons: 1,
+                    enemy_dragons: 1,
+                    ally_grubs: 4,
+                    enemy_grubs: 2,
+                    ally_barons: 0,
+                    enemy_barons: 0,
+                    ally_towers: 1,
+                    enemy_towers: 0,
+                    soul_status: None,
+                },
+                tempo: None,
                 man_advantage: None,
                 next_buy,
                 focuses: vec![
@@ -898,6 +1122,26 @@ pub fn mock_snapshot(scenario: &str) -> LiveHudSnapshot {
                 team_gold_diff: 1250,
                 lane_gold_diff: Some(1120),
                 lane_opponent: Some("Smolder".into()),
+                my_completed_items: 2,
+                opp_completed_items: Some(1),
+                item_spike_label: Some("2v1".into()),
+                kill_streak: 5,
+                shutdown_gold: 700,
+                objectives: LiveObjectives {
+                    ally_dragons: 3,
+                    enemy_dragons: 1,
+                    ally_grubs: 4,
+                    enemy_grubs: 2,
+                    ally_barons: 0,
+                    enemy_barons: 0,
+                    ally_towers: 3,
+                    enemy_towers: 1,
+                    soul_status: Some("SOUL PT".into()),
+                },
+                tempo: Some(LiveTempo {
+                    label: "5v3 · 24s".into(),
+                    favorable: true,
+                }),
                 man_advantage: Some("5v3 · 24s".into()),
                 next_buy,
                 focuses: vec![
@@ -921,42 +1165,86 @@ mod tests {
     fn parses_live_client_payload_and_generates_live_next_buy_and_nudges() {
         let payload = json!({
             "gameData": { "gameTime": 900.0, "gameMode": "CLASSIC" },
-            "activePlayer": { "riotId": "Baja#42069", "level": 9, "currentGold": 1100.0 },
+            "activePlayer": { "riotId": "Baja#42069", "riotIdGameName": "Baja", "level": 9, "currentGold": 1100.0 },
             "allPlayers": [
                 {
                     "riotId": "Baja#42069",
+                    "riotIdGameName": "Baja",
                     "championName": "Lucian",
                     "position": "BOTTOM",
                     "team": "ORDER",
-                    "scores": { "kills": 3, "deaths": 1, "assists": 2, "creepScore": 115, "wardScore": 12.0 },
+                    "isDead": false,
+                    "respawnTimer": 0.0,
+                    "scores": { "kills": 4, "deaths": 1, "assists": 2, "creepScore": 115, "wardScore": 12.0 },
                     "items": [
                         { "itemID": 3508, "price": 3150, "count": 1 },
+                        { "itemID": 6675, "price": 2650, "count": 1 },
                         { "itemID": 3340, "price": 0, "count": 1 }
                     ]
                 },
                 {
+                    "riotId": "AllyJgl#NA1",
+                    "riotIdGameName": "AllyJgl",
+                    "championName": "Viego",
+                    "position": "JUNGLE",
+                    "team": "ORDER",
+                    "isDead": false,
+                    "respawnTimer": 0.0,
+                    "scores": { "kills": 2, "deaths": 1, "assists": 4, "creepScore": 100, "wardScore": 10.0 },
+                    "items": []
+                },
+                {
                     "riotId": "EnemyTop#NA1",
+                    "riotIdGameName": "EnemyTop",
                     "championName": "Aatrox",
                     "position": "TOP",
                     "team": "CHAOS",
+                    "isDead": true,
+                    "respawnTimer": 22.0,
                     "scores": { "kills": 6, "deaths": 1, "assists": 2, "creepScore": 125, "wardScore": 9.0 },
                     "items": [{ "itemID": 6610, "price": 3100, "count": 1 }]
                 },
                 {
                     "riotId": "Enemy#NA1",
+                    "riotIdGameName": "Enemy",
                     "championName": "Smolder",
                     "position": "BOTTOM",
                     "team": "CHAOS",
+                    "isDead": false,
+                    "respawnTimer": 0.0,
                     "scores": { "kills": 1, "deaths": 3, "assists": 1, "creepScore": 95, "wardScore": 8.0 },
                     "items": [{ "itemID": 3508, "price": 2600, "count": 1 }]
                 }
-            ]
+            ],
+            "events": {
+                "Events": [
+                    { "EventName": "ChampionKill", "EventTime": 300.0, "KillerName": "EnemyTop", "VictimName": "Baja" },
+                    { "EventName": "ChampionKill", "EventTime": 420.0, "KillerName": "Baja", "VictimName": "Enemy" },
+                    { "EventName": "ChampionKill", "EventTime": 560.0, "KillerName": "Baja", "VictimName": "Enemy" },
+                    { "EventName": "ChampionKill", "EventTime": 720.0, "KillerName": "Baja", "VictimName": "Enemy" },
+                    { "EventName": "ChampionKill", "EventTime": 860.0, "KillerName": "Baja", "VictimName": "EnemyTop" },
+                    { "EventName": "DragonKill", "EventTime": 360.0, "KillerName": "AllyJgl" },
+                    { "EventName": "DragonKill", "EventTime": 680.0, "KillerName": "AllyJgl" },
+                    { "EventName": "DragonKill", "EventTime": 890.0, "KillerName": "AllyJgl" },
+                    { "EventName": "HordeKill", "EventTime": 400.0, "KillerName": "AllyJgl" },
+                    { "EventName": "HordeKill", "EventTime": 405.0, "KillerName": "AllyJgl" }
+                ]
+            }
         });
         let snap = parse_live_payload(&payload, &StaticData::default(), &[]).unwrap();
         assert_eq!(snap.champion, "Lucian");
         assert_eq!(snap.role, "adc");
         assert_eq!(snap.clock, "15:00");
         assert!(snap.lane_gold_diff.unwrap() > 1000);
+        assert_eq!(snap.item_spike_label.as_deref(), Some("2v1"));
+        assert_eq!(snap.kill_streak, 4);
+        assert_eq!(snap.shutdown_gold, 600);
+        assert_eq!(snap.objectives.ally_dragons, 3);
+        assert_eq!(snap.objectives.ally_grubs, 2);
+        assert_eq!(snap.objectives.soul_status.as_deref(), Some("SOUL PT"));
+        let tempo = snap.tempo.expect("should detect 2v1 tempo advantage");
+        assert!(tempo.favorable);
+        assert_eq!(tempo.label, "2v1 · 22s");
         assert!(snap.nudges.iter().any(|n| n.title.contains("Farsight")));
         let nb = snap.next_buy.expect("should suggest anti-heal vs 6/1 Aatrox");
         assert_eq!(nb.tag, "ANTI-HEAL");

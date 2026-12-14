@@ -208,7 +208,7 @@ fn position_overlay_top_center(app: &AppHandle) {
         return;
     };
     let scale = mon.scale_factor();
-    let expected_w = (780.0 * scale).round() as i32;
+    let expected_w = (920.0 * scale).round() as i32;
     let win_w = w
         .outer_size()
         .map(|s| s.width as i32)
@@ -233,9 +233,10 @@ fn apply_overlay_visibility(app: &AppHandle, visible: bool, click_through: bool)
         } else {
             let _ = w.hide();
         }
+        let opacity = load_config().overlay_opacity;
         let _ = app.emit(
             "overlay-mode",
-            json!({ "visible": visible, "clickThrough": click_through }),
+            json!({ "visible": visible, "clickThrough": click_through, "opacity": opacity }),
         );
     }
 }
@@ -248,8 +249,22 @@ fn get_settings() -> SafeSettingsView {
 }
 
 #[tauri::command]
-fn update_settings(update: SettingsUpdate) -> Result<SafeSettingsView, String> {
-    save_settings(update)
+async fn update_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    update: SettingsUpdate,
+) -> Result<SafeSettingsView, String> {
+    let saved = save_settings(update)?;
+    let visible = app
+        .get_webview_window("overlay")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let click_through = *state.overlay_click_through.lock().await;
+    let _ = app.emit(
+        "overlay-mode",
+        json!({ "visible": visible, "clickThrough": click_through, "opacity": saved.overlay_opacity }),
+    );
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -678,6 +693,7 @@ async fn get_overlay_state(app: AppHandle, state: State<'_, AppState>) -> Result
     Ok(json!({
         "visible": visible,
         "clickThrough": click_through,
+        "opacity": load_config().overlay_opacity,
         "isMock": is_mock,
         "mockScenario": scenario,
         "hud": hud,

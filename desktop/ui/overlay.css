@@ -17,7 +17,11 @@ html, body {
   padding: 2px 6px;
 }
 
-/* Main top-center horizontal pill bar (~42px tall) */
+:root {
+  --hud-alpha: 0.78;
+}
+
+/* Main top-center horizontal pill bar (~40px tall) */
 .bar {
   display: inline-flex;
   align-items: center;
@@ -26,7 +30,7 @@ html, body {
   min-height: 40px;
   padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(12, 15, 21, 0.78);
+  background: rgba(12, 15, 21, var(--hud-alpha));
   border: 1px solid rgba(216, 174, 86, 0.36);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -63,7 +67,7 @@ html, body {
 .strip {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   min-width: 0;
 }
 
@@ -91,6 +95,18 @@ html, body {
   font-size: 10px;
   color: #8f9db3;
 }
+.spike-tag {
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+.spike-tag.ahead { background: rgba(54, 232, 120, 0.18); color: #74f5a3; }
+.spike-tag.behind { background: rgba(255, 105, 110, 0.2); color: #ffa0a4; }
+
 .div {
   width: 1px;
   height: 16px;
@@ -121,7 +137,34 @@ html, body {
 .fchip.pass { border-color: rgba(54, 232, 120, 0.5); color: #74f5a3; background: rgba(54, 232, 120, 0.1); }
 .fchip.miss { border-color: rgba(245, 188, 51, 0.55); color: #ffd46e; background: rgba(245, 188, 51, 0.1); }
 
-/* Live tempo / numbers advantage pill (e.g. 5v3 · 24s) */
+/* Live objective, bounty, and tempo pills */
+.obj-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #d6e0ee;
+  white-space: nowrap;
+}
+.obj-pill.soul {
+  background: rgba(216, 174, 86, 0.18);
+  border-color: rgba(216, 174, 86, 0.6);
+  color: #f4d68c;
+}
+.bounty-pill {
+  font-size: 10.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 188, 51, 0.18);
+  border: 1px solid rgba(245, 188, 51, 0.6);
+  color: #ffd975;
+  white-space: nowrap;
+}
 .tempo-pill {
   font-size: 11px;
   font-weight: 700;
@@ -132,6 +175,11 @@ html, body {
   border: 1px solid rgba(54, 232, 120, 0.52);
   color: #74f5a3;
   white-space: nowrap;
+}
+.tempo-pill.danger {
+  background: rgba(255, 105, 110, 0.18);
+  border-color: rgba(255, 105, 110, 0.55);
+  color: #ffa0a4;
 }
 .cw-pill {
   font-size: 10.5px;
@@ -175,7 +223,7 @@ html, body {
   max-width: 100%;
   padding: 5px 12px;
   border-radius: 10px;
-  background: rgba(12, 15, 21, 0.80);
+  background: rgba(12, 15, 21, var(--hud-alpha));
   border: 1px solid rgba(255, 255, 255, 0.12);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);

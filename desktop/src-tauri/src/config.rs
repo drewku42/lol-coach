@@ -142,6 +142,8 @@ pub struct StoredConfig {
     pub overlay_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay_auto_show: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_opacity: Option<f64>,
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
 }
@@ -159,6 +161,7 @@ pub struct RuntimeConfig {
     pub flash_key: String,
     pub overlay_enabled: bool,
     pub overlay_auto_show: bool,
+    pub overlay_opacity: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -178,6 +181,7 @@ pub struct SafeSettingsView {
     pub flash_key: String,
     pub overlay_enabled: bool,
     pub overlay_auto_show: bool,
+    pub overlay_opacity: f64,
     pub config_file: String,
     pub platforms: Vec<String>,
 }
@@ -198,6 +202,7 @@ pub struct SettingsUpdate {
     pub flash_key: Option<String>,
     pub overlay_enabled: Option<bool>,
     pub overlay_auto_show: Option<bool>,
+    pub overlay_opacity: Option<f64>,
 }
 
 pub fn read_stored_config() -> StoredConfig {
@@ -244,6 +249,7 @@ pub fn load_config() -> RuntimeConfig {
         flash_key,
         overlay_enabled: file.overlay_enabled.unwrap_or(true),
         overlay_auto_show: file.overlay_auto_show.unwrap_or(true),
+        overlay_opacity: file.overlay_opacity.unwrap_or(0.78).clamp(0.45, 0.96),
     }
 }
 
@@ -286,6 +292,7 @@ pub fn safe_settings_view() -> SafeSettingsView {
         flash_key: cfg.flash_key,
         overlay_enabled: cfg.overlay_enabled,
         overlay_auto_show: cfg.overlay_auto_show,
+        overlay_opacity: cfg.overlay_opacity,
         config_file: config_path().to_string_lossy().to_string(),
         platforms: all_platforms().iter().map(|s| s.to_string()).collect(),
     }
@@ -358,6 +365,12 @@ pub fn save_settings(update: SettingsUpdate) -> Result<SafeSettingsView, String>
     }
     if let Some(v) = update.overlay_auto_show {
         obj.insert("overlayAutoShow".to_string(), Value::Bool(v));
+    }
+    if let Some(op) = update.overlay_opacity {
+        if op.is_finite() {
+            let clamped = (op.clamp(0.45, 0.96) * 100.0).round() / 100.0;
+            obj.insert("overlayOpacity".to_string(), Value::from(clamped));
+        }
     }
     if let Some(lcu) = update.lcu_path {
         let trimmed = lcu.trim();

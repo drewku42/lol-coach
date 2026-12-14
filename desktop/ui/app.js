@@ -947,6 +947,11 @@ async function renderLive() {
         <button id="ov-unlock" type="button">${ov.clickThrough ? 'Unlock to Drag / Move' : 'Lock Click-Through'}</button>
         <button id="ov-center" type="button">Snap to Top-Center</button>
         <button id="ov-hide" class="ghost" type="button">Hide Overlay</button>
+        <span class="spacer"></span>
+        <label class="row small muted" style="gap:8px" for="ov-opacity">
+          <span>Opacity <b id="ov-opacity-val">${Math.round((ov.opacity ?? 0.78) * 100)}%</b></span>
+          <input id="ov-opacity" type="range" min="45" max="96" step="1" value="${Math.round((ov.opacity ?? 0.78) * 100)}" style="width:110px;accent-color:var(--gold)" />
+        </label>
       </div>
       <div class="small muted">
         Global in-game hotkeys: <span class="kbd">Ctrl+Shift+H</span> Show / Hide overlay · <span class="kbd">Ctrl+Shift+O</span> Unlock drag / Lock click-through
@@ -999,6 +1004,18 @@ async function renderLive() {
     await invoke('set_overlay_visible', { visible: false, mock: false });
     await renderLive();
   };
+  const opSlider = document.getElementById('ov-opacity');
+  const opVal = document.getElementById('ov-opacity-val');
+  if (opSlider) {
+    opSlider.oninput = () => {
+      opVal.textContent = `${opSlider.value}%`;
+    };
+    opSlider.onchange = async () => {
+      const opacity = Number(opSlider.value) / 100;
+      await invoke('update_settings', { update: { overlayOpacity: opacity } });
+      showToast(`Overlay opacity set to ${opSlider.value}%`);
+    };
+  }
   document.getElementById('recheck-lcu').onclick = () => renderLive();
 }
 
