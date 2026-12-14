@@ -1,40 +1,30 @@
-# lol-coach
+# Tact
 
-A League of Legends coach for [Claude Code](https://claude.com/claude-code). It gives Claude your
-real Riot match data (profile, match history, minute-by-minute timelines and aggregated habits) and
-teaches it how to coach from that data: what is actually losing you games, backed by your own
-numbers, with concrete things to practice. It also connects to OP.GG for current builds, runes,
-matchups and win rates, so the coach can compare what you did with what works on this patch.
+**Free, open-source, ad-free League of Legends companion & single-monitor HUD.**
 
-## What you can ask
+- **Website & Downloads:** <https://drewku42.github.io/tact/>
+- **Releases (Windows / macOS / Linux):** <https://github.com/drewku42/tact/releases>
+- **License:** MIT ([`LICENSE`](LICENSE))
+
+Tact is a lightweight native desktop companion (`desktop/`, Tauri 2 + pure Rust) alongside a local web dashboard and Claude Code MCP plugin (`server/`, `app/`, `skills/`).
+
+## Desktop App (`desktop/`)
+
+- **5-Factor Draft Pick Engine:** Auto-detects Champ Select via the League Client (LCU), combining Riot Champion Mastery v4, personal match history, OP.GG matchups, comp synergy, and AD/AP balance.
+- **1-Click Rune & Summoner Spell Import:** Pushes OP.GG runes and spells directly into the League Client (respecting Flash on D or F).
+- **Single-Monitor Transparent HUD Overlay:** Uses Riot's official local Live Client Data API (`127.0.0.1:2999`) for live CS/min, lane & team gold diffs, adaptive Next Buy build pivots, and active focus progress — zero memory reading, zero DirectX hooking, zero Overwolf.
+- **Visual Match Review & Habits:** Gold lead curves, Summoner's Rift death maps, ward blind-window drought detection, and automated 3-focus rank goal scorecards.
+- **Signed Auto-Updates:** Ed25519 minisign-verified updates via GitHub Releases (`latest.json`).
+
+See [`desktop/README.md`](desktop/README.md) for local build and development instructions.
+
+## Claude Code Plugin (`lol-coach`)
+
+This repository also includes the original `lol-coach` plugin for [Claude Code](https://claude.com/claude-code), sharing `~/.config/lol-coach/` and `~/.cache/lol-coach/` with Tact.
 
 - `/lol-coach:coach why do I keep losing lane as Ahri?`
 - `/lol-coach:review` reviews your most recent game (or `last loss`, a champion, or a match id)
 - `/lol-coach:habits 30 ranked_solo` reports on habits across your last 30 solo queue games
-- Or just ask in plain language: "what should I work on to get out of Gold?"
-
-## The plan: goal, focuses, scorecards
-
-Coaching here is a loop rather than a one-off report:
-
-- **Rank goal**: the rank you are working towards, with LP to go and a rough pace estimate.
-- **Focuses**: up to three habits at a time, each with one rule to practise and a number that is
-  checked automatically after every game (for example "at most 1 death before 14:00, in 8 of 10
-  games"). Suggestions are generated from your own games.
-- **Scorecards**: every new game gets a pass or miss per focus. When you hit a target the focus
-  graduates and the next biggest problem takes its slot.
-
-The plan is stored in `~/.config/lol-coach/plan.json` and shared by the Claude Code plugin and the
-web app.
-
-## Desktop app (Tauri 2 + Rust)
-
-A lightweight native desktop companion lives in [`desktop/`](desktop/README.md). It uses Tauri 2
-(native OS webview, no Chromium/Electron) with a pure Rust backend that shares `~/.config/lol-coach/`
-and `~/.cache/lol-coach/` with the plugin, adds in-app Riot API key setup, system tray mode,
-ward-drought analysis, and local League Client (LCU) lockfile detection for automatic post-game
-notifications. Cross-platform Windows, macOS, and Linux installers build via
-[`.github/workflows/desktop.yml`](.github/workflows/desktop.yml).
 
 ## Web app
 
@@ -160,10 +150,17 @@ claude plugin validate .
 
 Tests run against synthetic match data with a fake `fetch`; no key or network needed.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Policy & Privacy:** See [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md) (and <https://drewku42.github.io/tact/code-signing-policy.html>).
+- **Committers and reviewers:** [`@drewku42`](https://github.com/drewku42)
+- **Approvers:** [`@drewku42`](https://github.com/drewku42)
+- **Privacy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
 ## Legal
 
-lol-coach is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games or
-anyone officially involved in producing or managing Riot Games properties. Riot Games and all
-associated properties are trademarks or registered trademarks of Riot Games, Inc.
+Tact isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
 
 MIT licensed.

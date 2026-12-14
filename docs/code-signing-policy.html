@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Code Signing Policy — Tact</title>
+  <meta name="description" content="Code signing policy, team roles, build provenance, and privacy policy for Tact.">
+  <meta name="theme-color" content="#0b0e13">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .policy-wrap { max-width: 780px; padding: 56px 24px 80px; margin: 0 auto; }
+    .policy-wrap h1 { font-size: clamp(2rem, 4vw, 2.7rem); margin-bottom: 14px; }
+    .policy-wrap h2 { font-size: 1.35rem; margin: 34px 0 12px; }
+    .policy-wrap p, .policy-wrap li { color: var(--muted); font-size: 15.5px; line-height: 1.65; }
+    .policy-wrap strong { color: var(--text); }
+    .policy-wrap a { color: var(--gold); text-decoration: underline; text-underline-offset: 3px; }
+    .policy-callout {
+      padding: 16px 18px;
+      border-radius: 10px;
+      background: var(--surface-1);
+      border: 1px solid var(--border-hi);
+      margin: 20px 0 28px;
+      color: var(--text);
+      font-size: 15px;
+    }
+    .policy-wrap ul, .policy-wrap ol { padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a href="./" class="brand" aria-label="Tact home">
+        <span class="brand-mark" aria-hidden="true">▲</span>
+        <span>Tact</span>
+      </a>
+      <div class="topbar-right">
+        <a class="link-quiet" href="./">Home</a>
+        <a class="link-quiet" href="https://github.com/drewku42/tact" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="btn btn-gold btn-sm" href="https://github.com/drewku42/tact/releases/latest">Download Free</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="policy-wrap">
+    <h1>Code signing policy</h1>
+
+    <div class="policy-callout">
+      <strong>Free code signing provided by <a href="https://about.signpath.io/" target="_blank" rel="noopener noreferrer">SignPath.io</a>, certificate by <a href="https://signpath.org/" target="_blank" rel="noopener noreferrer">SignPath Foundation</a>.</strong>
+      <div style="margin-top:6px;font-size:13.5px;color:var(--muted)">
+        Status: Onboarding with SignPath Foundation for official Windows releases (<span class="mono">Tact_*_x64-setup.exe</span> and <span class="mono">Tact_*_x64_en-US.msi</span>).
+      </div>
+    </div>
+
+    <h2>Build &amp; Release Provenance</h2>
+    <ul>
+      <li>All signed Windows binaries are built exclusively from tagged commits on <span class="mono">main</span> in the public <a href="https://github.com/drewku42/tact" target="_blank" rel="noopener noreferrer">drewku42/tact</a> repository via GitHub Actions (<a href="https://github.com/drewku42/tact/blob/main/.github/workflows/desktop.yml" target="_blank" rel="noopener noreferrer">.github/workflows/desktop.yml</a>).</li>
+      <li>No developer-machine builds are ever submitted for signing.</li>
+      <li>Every release signing request requires explicit manual approval from an Approver before SignPath signs the artifact.</li>
+      <li>Built-in auto-updates additionally verify Ed25519 minisign signatures (<span class="mono">latest.json</span>) before installation.</li>
+    </ul>
+
+    <h2>Team Roles &amp; Members</h2>
+    <p>All project maintainers enforce multi-factor authentication (MFA) on both GitHub and SignPath.io.</p>
+    <ul>
+      <li><strong>Committers and reviewers:</strong> <a href="https://github.com/drewku42" target="_blank" rel="noopener noreferrer">@drewku42</a></li>
+      <li><strong>Approvers:</strong> <a href="https://github.com/drewku42" target="_blank" rel="noopener noreferrer">@drewku42</a></li>
+    </ul>
+
+    <h2>Privacy Policy</h2>
+    <p>
+      <strong>This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.</strong>
+    </p>
+    <p>
+      Tact contains zero telemetry, zero analytics, zero ads, and zero background tracking. Network requests only occur for the features explicitly configured or triggered by the user:
+    </p>
+    <ol>
+      <li><strong>Riot Games API &amp; Data Dragon CDN</strong> — fetches your configured Riot profile, match history, timelines, champion mastery, and static champion/item art (<a href="https://www.riotgames.com/en/privacy-notice" target="_blank" rel="noopener noreferrer">Riot Games Privacy Notice</a>).</li>
+      <li><strong>Local League Client (LCU) &amp; Live Client Data API (<span class="mono">127.0.0.1</span>)</strong> — loopback communication strictly on your own computer; no data is transmitted externally.</li>
+      <li><strong>OP.GG public champion data</strong> — optional lookup of public champion builds, runes, and matchup stats (<a href="https://www.op.gg/policies/privacy" target="_blank" rel="noopener noreferrer">OP.GG Privacy Policy</a>).</li>
+      <li><strong>GitHub Releases</strong> — checks <span class="mono">latest.json</span> for available updates and downloads installers when requested (<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" target="_blank" rel="noopener noreferrer">GitHub Privacy Statement</a>).</li>
+    </ol>
+
+    <h2>Uninstallation</h2>
+    <p>
+      Tact registers cleanly with Windows Installed Apps and can be removed at any time via <strong>Settings → Apps → Installed apps → Tact → Uninstall</strong>.
+    </p>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div class="footer-row">
+        <span class="brand">
+          <span class="brand-mark sm" aria-hidden="true">▲</span>
+          <span>Tact</span>
+        </span>
+        <div class="footer-links">
+          <a href="./">Home</a>
+          <a href="https://github.com/drewku42/tact" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/drewku42/tact/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        </div>
+      </div>
+      <p class="riot-legal">
+        Tact isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+      </p>
+    </div>
+  </footer>
+</body>
+</html>
