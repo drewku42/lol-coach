@@ -620,12 +620,284 @@ function scoreboard(d) {
     <tbody>${d.teams.slice().sort((a) => (a.isPlayersTeam ? -1 : 1)).map(team).join('')}</tbody></table>`;
 }
 
-// ---- Live Client / Spectator View ---------------------------------------------
+// ---- Draft & Matchup Helper (Live Champ Select + 1-Click Import + Challenger Brief) ---
+const draftState = {
+  role: 'adc',
+  myChampion: '',
+  enemyLaner: '',
+  allies: '',
+  enemies: '',
+  bans: '',
+  liveActive: false,
+  lastAnalysis: null,
+};
+
+async function renderDraft(syncLcu = true) {
+  pageTitle.textContent = 'Draft & Matchup';
+  setActiveNav('draft');
+
+  // Ensure cached_records are warm so personal champion pool recommendations work immediately.
+  if (!state.overview) {
+    try { await ensureOverview(false); } catch { /* allow offline draft sim */ }
+  }
+
+  let lcuBanner = '';
+  if (syncLcu) {
+    try {
+      const cs = await invoke('get_champ_select');
+      if (cs?.active) {
+        draftState.liveActive = true;
+        draftState.role = cs.myRole || draftState.role;
+        if (cs.myChampion) draftState.myChampion = cs.myChampion;
+        if (cs.enemyLaner) draftState.enemyLaner = cs.enemyLaner;
+        draftState.allies = (cs.myTeam || []).map((s) => s.champion).filter(Boolean).join(', ');
+        draftState.enemies = (cs.theirTeam || []).map((s) => s.champion).filter(Boolean).join(', ');
+        draftState.bans = (cs.bans || []).join(', ');
+        lcuBanner = '<div class="card banner small"><b>Live Champ Select synced from League Client!</b> Pick recommendations, 1-click imports, and comp pivots update automatically.</div>';
+      } else {
+        draftState.liveActive = false;
+      }
+    } catch {
+      draftState.liveActive = false;
+    }
+  }
+
+  const champs = art.championList || [];
+  const listHtml = `<datalist id="champ-datalist">${champs.map((c) => `<option value="${esc(c)}"></option>`).join('')}</datalist>`;
+
+  view.innerHTML = `<div class="container">
+    ${listHtml}
+    ${lcuBanner}
+    <section class="card">
+      <div class="row" style="margin-bottom:10px">
+        <h2 style="margin:0">${draftState.liveActive ? 'Live Champ Select' : 'Champ Select Helper & Pre-Game Planner'}</h2>
+        <span class="spacer"></span>
+        <button id="draft-sync-lcu" type="button">Sync Live Champ Select</button>
+        <button id="draft-analyze" class="primary" type="button">Analyze Draft</button>
+      </div>
+      <div class="draft-inputs">
+        <div class="field">
+          <label for="d-role">Your Role</label>
+          <select id="d-role">
+            ${['adc', 'support', 'jungle', 'mid', 'top'].map((r) => `<option value="${r}" ${draftState.role === r ? 'selected' : ''}>${r.toUpperCase()}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="d-my-champ">Your Champion (optional)</label>
+          <input id="d-my-champ" type="text" list="champ-datalist" placeholder="e.g. Lucian" value="${esc(draftState.myChampion)}" />
+        </div>
+        <div class="field">
+          <label for="d-opp-champ">Enemy Laner (optional)</label>
+          <input id="d-opp-champ" type="text" list="champ-datalist" placeholder="e.g. Smolder" value="${esc(draftState.enemyLaner)}" />
+        </div>
+        <div class="field">
+          <label for="d-allies">Your Team (comma-separated)</label>
+          <input id="d-allies" type="text" placeholder="Garen, Viego, Ahri, Lucian, Thresh" value="${esc(draftState.allies)}" />
+        </div>
+        <div class="field">
+          <label for="d-enemies">Enemy Team (comma-separated)</label>
+          <input id="d-enemies" type="text" placeholder="Aatrox, Amumu, Malzahar, Smolder, Soraka" value="${esc(draftState.enemies)}" />
+        </div>
+        <div class="field">
+          <label for="d-bans">Bans (comma-separated)</label>
+          <input id="d-bans" type="text" placeholder="Caitlyn, Draven" value="${esc(draftState.bans)}" />
+        </div>
+      </div>
+    </section>
+    <div id="draft-out"><div class="card muted small">Click <b>Analyze Draft</b> (or enter Champ Select in League) to score your champion pool, inspect enemy threats, import runes/spells in 1 click, and build your pre-game game plan.</div></div>
+  </div>`;
+
+  const splitNames = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const runDraftAnalysis = async () => {
+    draftState.role = document.getElementById('d-role').value;
+    draftState.myChampion = document.getElementById('d-my-champ').value.trim();
+    draftState.enemyLaner = document.getElementById('d-opp-champ').value.trim();
+    draftState.allies = document.getElementById('d-allies').value.trim();
+    draftState.enemies = document.getElementById('d-enemies').value.trim();
+    draftState.bans = document.getElementById('d-bans').value.trim();
+
+    const allies = splitNames(draftState.allies);
+    if (draftState.myChampion && !allies.some((a) => a.toLowerCase() === draftState.myChampion.toLowerCase())) allies.push(draftState.myChampion);
+    const enemies = splitNames(draftState.enemies);
+    if (draftState.enemyLaner && !enemies.some((e) => e.toLowerCase() === draftState.enemyLaner.toLowerCase())) enemies.push(draftState.enemyLaner);
+
+    const outEl = document.getElementById('draft-out');
+    outEl.innerHTML = '<div class="card muted small">Analyzing team comps, your champion pool, and OP.GG matchup data…</div>';
+
+    try {
+      const res = await invoke('analyze_draft_cmd', {
+        input: {
+          myRole: draftState.role,
+          myChampion: draftState.myChampion || null,
+          enemyLaner: draftState.enemyLaner || null,
+          allies,
+          enemies,
+          bans: splitNames(draftState.bans),
+        },
+      });
+      draftState.lastAnalysis = res;
+      renderDraftResults(outEl, res);
+    } catch (err) {
+      outEl.innerHTML = `<div class="card error small">${esc(err)}</div>`;
+    }
+  };
+
+  document.getElementById('draft-sync-lcu').onclick = () => renderDraft(true);
+  document.getElementById('draft-analyze').onclick = runDraftAnalysis;
+
+  if (draftState.liveActive || draftState.myChampion || draftState.enemies) {
+    await runDraftAnalysis();
+  }
+}
+
+function renderDraftResults(container, res) {
+  const opgg = res.opgg || null;
+  const runes = opgg?.runes || null;
+  const spells = opgg?.summonerSpells || null;
+  const spellIds = opgg?.summonerSpellIds || null;
+  const core = opgg?.coreBuilds?.[0]?.items || [];
+  const tp = res.teamProfile || {};
+  const gp = res.gamePlan || {};
+
+  container.innerHTML = `<div class="container" style="margin:0;max-width:none">
+    <div class="grid2">
+      <section class="card">
+        <h2>Best Picks From Your ${esc(res.role.toUpperCase())} Pool</h2>
+        ${(res.recommendations || []).length ? `<div class="grid2" style="gap:10px">${res.recommendations.map((rec, i) => `
+          <div class="rec-card ${i === 0 ? 'top-pick' : ''}">
+            <div class="row">
+              ${champ(rec.champion, 28)}
+              <span class="spacer"></span>
+              <button type="button" class="small" data-pick-champ="${esc(rec.champion)}">Select</button>
+            </div>
+            <div class="small muted">${rec.reasons.map((x) => `• ${esc(x)}`).join('<br>')}</div>
+          </div>`).join('')}</div>` : '<p class="muted small">Load your Dashboard first (or play a few games in this role) so lol-coach can score picks from your own champion pool.</p>'}
+      </section>
+
+      <section class="card">
+        <div class="row" style="margin-bottom:8px">
+          <h2 style="margin:0">1-Click Client Import &amp; Core Build</h2>
+          <span class="spacer"></span>
+          ${opgg ? `<span class="muted small">${esc(opgg.source || 'OP.GG')}</span>` : ''}
+        </div>
+        ${res.myChampion && opgg ? `
+          <div class="row" style="margin-bottom:10px">
+            <button id="btn-import-runes" class="primary" type="button" ${runes ? '' : 'disabled'}>Import Runes to League</button>
+            <button id="btn-import-spells" type="button" ${(spellIds || spells) ? '' : 'disabled'}>Import Spells (${esc(state.settings?.flashKey || 'F')}-Flash)</button>
+          </div>
+          ${runes ? `<div class="small" style="margin-bottom:8px"><b>Runes:</b> ${esc(runes.keystone || '')}${runes.primary?.length ? `, ${esc(runes.primary.join(', '))}` : ''}${runes.secondary?.length ? ` · ${esc(runes.secondary.join(', '))}` : ''}</div>` : ''}
+          ${core.length ? `<div class="row small" style="margin-bottom:6px"><b>Core:</b> ${icons('item', core, 26, '<span class="muted">→</span>')}</div>` : ''}
+          ${opgg.skillOrder ? `<div class="small muted">Skill order: <code>${esc(opgg.skillOrder.slice(0, 15))}</code></div>` : ''}
+          <div id="import-status" class="small muted" style="margin-top:8px"></div>
+        ` : '<p class="muted small">Enter or lock your champion above to load OP.GG runes, summoner spells, and 1-click League Client import.</p>'}
+      </section>
+    </div>
+
+    <div class="grid2">
+      <section class="card">
+        <h2>Comp-Aware Build Pivots</h2>
+        <div class="row" style="margin-bottom:10px">
+          <span class="threat-badge">Your Team: <b>${tp.ad ?? 0} AD</b> / <b>${tp.ap ?? 0} AP</b> · ${tp.tanks ?? 0} Tank</span>
+          ${(res.enemyThreats || []).map((t) => `<span class="threat-badge ${esc(t.severity)}">${esc(t.label)}: <b>${esc((t.champions || []).join(', '))}</b></span>`).join('')}
+        </div>
+        ${(tp.warnings || []).map((w) => `<div class="pivot-card medium small"><b>Comp note:</b> ${esc(w)}</div>`).join('')}
+        ${(res.situationalPivots || []).length ? res.situationalPivots.map((p) => `
+          <div class="pivot-card ${esc(p.priority)} small">
+            <div><b>${esc(p.category)}:</b> ${esc(p.item)}</div>
+            <div class="muted">${esc(p.reason)} <i>(${esc(p.when)})</i></div>
+          </div>`).join('') : '<p class="muted small">Add enemy champions above to get comp-specific anti-heal, armor pen, QSS/Cleanse, and MR pivots.</p>'}
+      </section>
+
+      <section class="card">
+        <div class="row" style="margin-bottom:10px">
+          <h2 style="margin:0">Pre-Game "Challenger Earpiece" Plan</h2>
+          <span class="spacer"></span>
+          <button id="btn-challenger-brief" class="primary small" type="button">Ask Challenger Coach</button>
+        </div>
+        <div style="display:grid;gap:10px" class="small">
+          <div class="plan-step"><h3>Early Game (Lv 1–6)</h3><div>${esc(gp.early || '')}</div></div>
+          <div class="plan-step"><h3>Mid Game (14–25m)</h3><div>${esc(gp.mid || '')}</div></div>
+          <div class="plan-step"><h3>Win Condition</h3><div>${esc(gp.winCondition || '')}</div></div>
+          ${(gp.focusReminders || []).length ? `<div class="plan-step"><h3>Active Focus Reminders</h3><div>${gp.focusReminders.map((x) => `• ${esc(x)}`).join('<br>')}</div></div>` : ''}
+        </div>
+      </section>
+    </div>
+  </div>`;
+
+  container.querySelectorAll('[data-pick-champ]').forEach((b) => {
+    b.onclick = () => {
+      document.getElementById('d-my-champ').value = b.dataset.pickChamp;
+      document.getElementById('draft-analyze').click();
+    };
+  });
+
+  const btnRunes = document.getElementById('btn-import-runes');
+  if (btnRunes && runes) {
+    btnRunes.onclick = async () => {
+      const st = document.getElementById('import-status');
+      st.textContent = 'Importing rune page into League Client…';
+      try {
+        const r = await invoke('import_runes_cmd', {
+          req: {
+            champion: res.myChampion,
+            primaryTreeId: runes.primaryTreeId || null,
+            secondaryTreeId: runes.secondaryTreeId || null,
+            primaryTree: runes.primaryTree || null,
+            secondaryTree: runes.secondaryTree || null,
+            primaryIds: runes.primaryIds || null,
+            secondaryIds: runes.secondaryIds || null,
+            statModIds: runes.statModIds || null,
+            keystone: runes.keystone || null,
+            primary: runes.primary || null,
+            secondary: runes.secondary || null,
+          },
+        });
+        st.innerHTML = `<span style="color:var(--good)">✓ ${esc(r.message)}</span>`;
+        showToast(r.message);
+      } catch (err) {
+        st.innerHTML = `<span style="color:var(--critical)">${esc(err)}</span>`;
+      }
+    };
+  }
+
+  const btnSpells = document.getElementById('btn-import-spells');
+  if (btnSpells) {
+    btnSpells.onclick = async () => {
+      const st = document.getElementById('import-status');
+      st.textContent = 'Updating Summoner Spells in Champ Select…';
+      try {
+        const r = await invoke('import_spells_cmd', {
+          req: {
+            spellIds: Array.isArray(spellIds) ? spellIds : null,
+            spellNames: Array.isArray(spells) ? spells : null,
+          },
+        });
+        st.innerHTML = `<span style="color:var(--good)">✓ ${esc(r.message)} (Flash on ${esc(r.flashKey)})</span>`;
+        showToast(r.message);
+      } catch (err) {
+        st.innerHTML = `<span style="color:var(--critical)">${esc(err)}</span>`;
+      }
+    };
+  }
+
+  const btnCoach = document.getElementById('btn-challenger-brief');
+  if (btnCoach && res.challengerPrompt) {
+    btnCoach.onclick = () => {
+      toggleChat(true);
+      startChat(res.challengerPrompt);
+    };
+  }
+}
+
+// ---- Live Client & Single-Monitor Overlay View --------------------------------
 async function renderLive() {
-  pageTitle.textContent = 'Live Client';
+  pageTitle.textContent = 'Live & Overlay';
   setActiveNav('live');
-  view.innerHTML = '<div class="container"><p class="muted pad">Checking League Client &amp; Riot Spectator…</p></div>';
-  const lcu = await invoke('get_lcu_status');
+  view.innerHTML = '<div class="container"><p class="muted pad">Checking League Client, Overlay &amp; Spectator…</p></div>';
+  const [lcu, ov] = await Promise.all([
+    invoke('get_lcu_status'),
+    invoke('get_overlay_state').catch(() => ({ visible: false, clickThrough: true, isMock: false })),
+  ]);
   updateLcuBadge(lcu);
 
   let live = { inGame: false };
@@ -638,6 +910,28 @@ async function renderLive() {
 
   view.innerHTML = `<div class="container">
     <section class="card">
+      <div class="row" style="margin-bottom:8px">
+        <h2 style="margin:0">Single-Monitor In-Game Overlay ("Challenger Earpiece")</h2>
+        <span class="spacer"></span>
+        <span class="status-box ${ov.visible ? 'ok' : ''}" style="padding:4px 10px">
+          ${ov.visible ? (ov.isMock ? 'Preview Active' : 'Overlay Visible') : 'Overlay Hidden'} · ${ov.clickThrough ? 'Click-Through Locked' : 'Unlocked (Draggable)'}
+        </span>
+      </div>
+      <p class="muted small" style="margin:0 0 12px">
+        Renders a lightweight frosted HUD directly over League using Riot's official Live Client Data API (<code>127.0.0.1:2999</code>) — live CS/min, lane &amp; team item-gold diff, active focus progress, and timing-aware coaching nudges.
+        <b>Set League's Video Mode to Borderless</b> so the overlay displays cleanly on a single monitor.
+      </p>
+      <div class="row" style="margin-bottom:10px">
+        <button id="ov-preview" class="primary" type="button">Preview Overlay (Mock Match)</button>
+        <button id="ov-unlock" type="button">${ov.clickThrough ? 'Unlock to Drag / Move' : 'Lock Click-Through'}</button>
+        <button id="ov-hide" class="ghost" type="button">Hide Overlay</button>
+      </div>
+      <div class="small muted">
+        Global in-game hotkeys: <span class="kbd">Ctrl+Shift+H</span> Show / Hide overlay · <span class="kbd">Ctrl+Shift+O</span> Unlock drag / Lock click-through
+      </div>
+    </section>
+
+    <section class="card">
       <h2>Local League Client (LCU)</h2>
       <div class="row">
         <span class="status-box ${lcu.connected ? 'ok' : ''}">
@@ -647,7 +941,7 @@ async function renderLive() {
         </span>
         <button id="recheck-lcu" type="button">Re-check Client</button>
       </div>
-      <p class="muted small" style="margin:10px 0 0">lol-coach reads League's local lockfile without burning Riot API quota. When your match finishes, it automatically refreshes your dashboard and sends a scorecard notification.</p>
+      <p class="muted small" style="margin:10px 0 0">Reads League's local lockfile without burning Riot API quota. Automatically detects Champ Select, launches the HUD when a match starts, and refreshes your scorecards when the match ends.</p>
     </section>
 
     <section class="card">
@@ -662,6 +956,20 @@ async function renderLive() {
     </section>
   </div>`;
 
+  document.getElementById('ov-preview').onclick = async () => {
+    await invoke('set_overlay_visible', { visible: true, mock: true });
+    showToast('Overlay preview opened — drag the top bar to position it, then press Ctrl+Shift+O to lock.');
+    await renderLive();
+  };
+  document.getElementById('ov-unlock').onclick = async () => {
+    const res = await invoke('toggle_overlay_click_through');
+    showToast(res.clickThrough ? 'Overlay locked (click-through)' : 'Overlay unlocked — drag to reposition');
+    await renderLive();
+  };
+  document.getElementById('ov-hide').onclick = async () => {
+    await invoke('set_overlay_visible', { visible: false, mock: false });
+    await renderLive();
+  };
   document.getElementById('recheck-lcu').onclick = () => renderLive();
 }
 
@@ -714,7 +1022,16 @@ async function renderSettings(notice = '') {
         </div>
 
         <hr style="border:0;border-top:1px solid var(--border);width:100%">
-        <h3 style="margin:0">Desktop Behavior</h3>
+        <h3 style="margin:0">In-Game Overlay &amp; Client Import</h3>
+        <div class="field">
+          <label for="s-flash-key">Flash Key (for 1-click Summoner Spell import)</label>
+          <select id="s-flash-key">
+            <option value="F" ${s.flashKey === 'F' ? 'selected' : ''}>Flash on F</option>
+            <option value="D" ${s.flashKey === 'D' ? 'selected' : ''}>Flash on D</option>
+          </select>
+        </div>
+        <label class="check-row"><input id="s-overlay-enabled" type="checkbox" ${s.overlayEnabled ? 'checked' : ''} /><span>Enable single-monitor In-Game Overlay HUD (Borderless mode)</span></label>
+        <label class="check-row"><input id="s-overlay-auto" type="checkbox" ${s.overlayAutoShow ? 'checked' : ''} /><span>Auto-show overlay when a League match starts and hide when it ends</span></label>
         <label class="check-row"><input id="s-tray" type="checkbox" ${s.minimizeToTray ? 'checked' : ''} /><span>Minimize to system tray when closing window</span></label>
         <label class="check-row"><input id="s-notify" type="checkbox" ${s.autoNotify ? 'checked' : ''} /><span>Send desktop notification when a League match finishes</span></label>
         <div class="field">
@@ -765,18 +1082,22 @@ async function renderSettings(notice = '') {
   document.getElementById('settings-form').onsubmit = async (e) => {
     e.preventDefault();
     try {
-      await invoke('update_settings', {
+      const updated = await invoke('update_settings', {
         update: {
           riotId: document.getElementById('s-riot-id').value,
           platform: document.getElementById('s-platform').value,
           apiKey: document.getElementById('s-api-key').value || undefined,
           anthropicApiKey: document.getElementById('s-anthropic-key').value || undefined,
           chatMode: document.getElementById('s-chat-mode').value,
+          flashKey: document.getElementById('s-flash-key').value,
+          overlayEnabled: document.getElementById('s-overlay-enabled').checked,
+          overlayAutoShow: document.getElementById('s-overlay-auto').checked,
           minimizeToTray: document.getElementById('s-tray').checked,
           autoNotify: document.getElementById('s-notify').checked,
           lcuPath: document.getElementById('s-lcu-path').value,
         },
       });
+      state.settings = updated;
       document.getElementById('s-api-key').value = '';
       document.getElementById('s-anthropic-key').value = '';
       showToast('Settings saved');
@@ -839,14 +1160,20 @@ function buildChatContext() {
     const w = state.currentReview.timeline?.wards;
     parts.push(`Viewing match ${d.matchId}: ${d.win ? 'WIN' : 'LOSS'} ${d.champion} vs ${d.vs || '?'} (${d.kda}, ${d.csPerMin} CS/m, ${w?.placed ?? 0} wards, ${(w?.droughts || []).length} ward droughts).`);
   }
+  if (state.route === 'draft' && draftState.lastAnalysis) {
+    const a = draftState.lastAnalysis;
+    parts.push(`In Draft/Matchup: role=${a.role}, champ=${a.myChampion || 'undecided'}, vs=${a.enemyLaner || 'unknown'}.`);
+  }
   return parts.join('\n');
 }
 
 function renderChatStarters() {
   const ideas = state.route === 'review'
     ? ['Review my wards and macro in this game', 'What was my biggest mistake here?', 'Was my build optimal for this matchup?']
-    : ['How am I tracking toward my rank goal?', 'What should I focus on in my next session?', 'Review my recent warding and deaths'];
-  chatLog.innerHTML = `<div class="muted small">Ask about your games, ward habits, builds, or coaching plan.</div>
+    : state.route === 'draft'
+      ? ['Give me a 15-second lane & win-condition plan for this draft', 'Which situational items matter most against this enemy comp?', 'Should I play aggressive or scale in this matchup?']
+      : ['How am I tracking toward my rank goal?', 'What should I focus on in my next session?', 'Review my recent warding and deaths'];
+  chatLog.innerHTML = `<div class="muted small">Ask about your games, draft, ward habits, builds, or coaching plan.</div>
     <div class="starters">${ideas.map((t) => `<button type="button" data-starter="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
   chatLog.querySelectorAll('[data-starter]').forEach((b) => { b.onclick = () => startChat(b.dataset.starter); });
 }
@@ -951,6 +1278,7 @@ async function renderCurrent(force = false) {
   try {
     if (state.route === 'settings') return await renderSettings();
     if (state.route === 'live') return await renderLive();
+    if (state.route === 'draft') return await renderDraft(true);
     if (state.route === 'review' && state.matchId) return await openMatch(state.matchId);
     if (state.route === 'habits') return await renderHabits(force);
     if (state.route === 'matches') return await renderMatches(force);
@@ -996,6 +1324,11 @@ async function boot() {
   listen('chat-event', handleChatEvent);
   listen('lcu-status', (s) => updateLcuBadge(s));
   listen('app-refresh', () => { state.overview = null; renderCurrent(true); });
+  listen('champ-select-entered', () => {
+    showToast('Champ Select detected — opening Draft & Matchup Helper!');
+    state.route = 'draft';
+    renderDraft(true);
+  });
   listen('match-finished', () => {
     showToast('League match finished — refreshing stats!');
     state.overview = null;

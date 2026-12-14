@@ -41,13 +41,19 @@ pub struct StaticData {
     #[serde(default)]
     pub items: HashMap<String, String>,
     #[serde(default)]
+    pub item_gold: HashMap<String, i64>,
+    #[serde(default)]
     pub champions: HashMap<String, String>,
     #[serde(default)]
     pub champion_names: HashMap<String, String>,
     #[serde(default)]
     pub runes: HashMap<String, String>,
     #[serde(default)]
+    pub rune_ids: HashMap<String, i64>,
+    #[serde(default)]
     pub spells: HashMap<String, String>,
+    #[serde(default)]
+    pub spell_ids: HashMap<String, i64>,
     #[serde(default)]
     pub icons: StaticIcons,
 }
@@ -478,7 +484,7 @@ impl RiotClient {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let cached = self.read_cache::<StaticData>("static", "ddragon-v4");
+        let cached = self.read_cache::<StaticData>("static", "ddragon-v5");
         if let Some(ref c) = cached {
             if now_ms.saturating_sub(c.fetched_at) < 3 * 24 * 3600 * 1000 && c.version.is_some() {
                 let mut memo = self.static_memo.lock().await;
@@ -489,7 +495,7 @@ impl RiotClient {
 
         match self.fetch_ddragon(now_ms).await {
             Ok(data) => {
-                self.write_cache("static", "ddragon-v4", &data);
+                self.write_cache("static", "ddragon-v5", &data);
                 let mut memo = self.static_memo.lock().await;
                 *memo = Some(data.clone());
                 data
@@ -545,6 +551,7 @@ impl RiotClient {
                     tree["icon"].as_str(),
                 ) {
                     data.runes.insert(id.to_string(), name.to_string());
+                    data.rune_ids.insert(name.to_lowercase(), id);
                     data.icons.rune.insert(name.to_string(), icon.to_string());
                 }
                 if let Some(slots) = tree["slots"].as_array() {
@@ -557,6 +564,7 @@ impl RiotClient {
                                     rune["icon"].as_str(),
                                 ) {
                                     data.runes.insert(id.to_string(), name.to_string());
+                                    data.rune_ids.insert(name.to_lowercase(), id);
                                     data.icons.rune.insert(name.to_string(), icon.to_string());
                                 }
                             }
@@ -574,6 +582,9 @@ impl RiotClient {
                     spell["id"].as_str(),
                 ) {
                     data.spells.insert(key.to_string(), name.to_string());
+                    if let Ok(num) = key.parse::<i64>() {
+                        data.spell_ids.insert(name.to_lowercase(), num);
+                    }
                     data.icons.spell.insert(name.to_string(), id.to_string());
                 }
             }
@@ -583,6 +594,9 @@ impl RiotClient {
             for (id, item) in map {
                 if let Some(name) = item["name"].as_str() {
                     data.items.insert(id.clone(), name.to_string());
+                    if let Some(total) = item["gold"]["total"].as_i64() {
+                        data.item_gold.insert(id.clone(), total);
+                    }
                     let is_sr = item["maps"]["11"].as_bool().unwrap_or(false);
                     if !data.icons.item.contains_key(name) || is_sr {
                         data.icons.item.insert(name.to_string(), id.clone());

@@ -4,11 +4,14 @@ A fast, lightweight native desktop companion for League of Legends built with **
 
 ## What's included
 
-- **Native OS webview + pure Rust backend** (~12 MB installer, ~35–50 MB RAM while League is open)
+- **Native OS webview + pure Rust backend** (~8–10 MB installer, ~35–50 MB RAM while League is open)
+- **Live Champ Select Helper** — auto-detects Champ Select via the League Client (LCU), scores picks from *your* champion pool against enemy threats and team AP/AD balance, plus an offline Draft Simulator
+- **1-Click Rune & Summoner Spell Import** — pushes OP.GG matchup/champion runes and spells straight into the League Client (respecting your Flash-on-D vs F preference)
+- **Comp-Aware Build Pivots & "Challenger Earpiece" Pre-Game Plan** — flags enemy healing, armor-stacking tanks, pick CC, heavy AP, and dive threats with concrete item pivots + 1-click AI Challenger pre-game brief
+- **Single-Monitor Transparent In-Game Overlay HUD** — powered by Riot's official Live Client Data API (`127.0.0.1:2999`) for live CS/min, lane & team item-gold diff, active focus progress, and timing-aware coaching nudges (`Ctrl+Shift+H` show/hide, `Ctrl+Shift+O` unlock drag / lock click-through; use Borderless video mode in League)
 - **Shared config & cache** with the Claude Code plugin (`~/.config/lol-coach/config.json`, `plan.json`, and gzipped `~/.cache/lol-coach/` match/timeline cache)
 - **In-app Settings & Onboarding** — enter/rotate your Riot API key, Riot ID, and server directly in the app (no terminal setup needed)
-- **Local League Client (LCU) watcher** — reads League's local lockfile on Windows & macOS to auto-detect your Riot ID/server, show live gameflow state, auto-refresh when a match finishes, and send native post-game desktop notifications
-- **System tray mode** — closes quietly to tray while you play
+- **System tray & post-game notifications** — closes quietly to tray and notifies you with your match summary when a game finishes
 - **Visual Game Review + Ward Cadence Inspector** — gold lead charts, Summoner's Rift death map, ward timeline & blind drought detection, OP.GG matchup build checks, and full scoreboards
 - **Dual-mode AI Coach Chat** — uses your local Claude Code CLI login *or* an optional Anthropic API key directly in Settings
 

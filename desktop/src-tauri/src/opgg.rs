@@ -233,9 +233,14 @@ pub fn summarize_matchup(raw: &Value, opponent_name: &str) -> Value {
         json!({
             "keystone": keystone,
             "primaryTree": p["primary_page_name"],
+            "primaryTreeId": p["primary_page_id"],
             "primary": primary,
+            "primaryIds": p["primary_rune_ids"],
             "secondaryTree": p["secondary_page_name"],
+            "secondaryTreeId": p["secondary_page_id"],
             "secondary": p["secondary_rune_names"],
+            "secondaryIds": p["secondary_rune_ids"],
+            "statModIds": p["stat_mod_ids"],
             "games": p["play"],
             "winRate": rate(p),
         })
@@ -247,9 +252,12 @@ pub fn summarize_matchup(raw: &Value, opponent_name: &str) -> Value {
         .collect();
     let boots = top_list(&d["boots"], 1).first().map(|b| map_build(b));
     let starter = top_list(&d["starter_items"], 1).first().map(|b| map_build(b));
-    let spells = top_list(&d["summoner_spells"], 1)
-        .first()
+    let spells_entry = top_list(&d["summoner_spells"], 1).first().copied();
+    let spells = spells_entry
         .map(|s| s["ids_names"].clone())
+        .unwrap_or(Value::Null);
+    let spell_ids = spells_entry
+        .map(|s| s["ids"].clone())
         .unwrap_or(Value::Null);
     let skill_order = top_list(&d["skills"], 1)
         .first()
@@ -289,8 +297,167 @@ pub fn summarize_matchup(raw: &Value, opponent_name: &str) -> Value {
         "starter": starter,
         "runes": runes,
         "summonerSpells": spells,
+        "summonerSpellIds": spell_ids,
         "skillOrder": skill_order,
         "winRateByGameLength": game_lengths,
+        "source": "OP.GG",
+    })
+}
+
+impl OpggClient {
+    /// Fetch standard champion build/runes/spells for a role when no enemy lane opponent is locked yet.
+    pub async fn champion_build(
+        &self,
+        champion: &str,
+        position: &str,
+        tier: &str,
+    ) -> Result<Value, String> {
+        let key = format!("champ|{champion}|{position}|{tier}");
+        {
+            let cache = self.cache.lock().await;
+            if let Some((at, val)) = cache.get(&key) {
+                if at.elapsed() < Duration::from_secs(6 * 3600) {
+                    return Ok(val.clone());
+                }
+            }
+        }
+        let raw_text = self
+            .call_tool(
+                "lol_get_champion_analysis",
+                json!({
+                    "game_mode": "RANKED",
+                    "champion": opgg_champion(champion),
+                    "position": position,
+                    "tier": tier,
+                    "desired_output_fields": [
+                        "data.summary",
+                        "data.core_items",
+                        "data.boots",
+                        "data.runes",
+                        "data.skills",
+                        "data.summoner_spells"
+                    ],
+                }),
+            )
+            .await?;
+
+        // OP.GG champion_analysis may return JSON or a structured summary text; parse JSON if available.
+        let summary = if let Ok(raw) = serde_json::from_str::<Value>(&raw_text) {
+            summarize_matchup(&raw, "")
+        } else {
+            parse_opgg_repr(&raw_text, champion, position)
+        };
+        self.cache
+            .lock()
+            .await
+            .insert(key, (Instant::now(), summary.clone()));
+        Ok(summary)
+    }
+}
+
+/// Best-effort parser for OP.GG's compact constructor text format (e.g. `Runes(8005,8000,"Precision",[...])`).
+fn parse_opgg_repr(text: &str, champion: &str, position: &str) -> Value {
+    let mut core_items: Vec<String> = Vec::new();
+    let mut skill_order = String::new();
+    let mut primary_tree_id: Option<i64> = None;
+    let mut secondary_tree_id: Option<i64> = None;
+    let mut primary_ids: Vec<i64> = Vec::new();
+    let mut secondary_ids: Vec<i64> = Vec::new();
+    let mut stat_mod_ids: Vec<i64> = Vec::new();
+    let mut primary_names: Vec<String> = Vec::new();
+    let mut secondary_names: Vec<String> = Vec::new();
+    let mut spell_ids: Vec<i64> = Vec::new();
+
+    if let Some(pos) = text.find("CoreItems(") {
+        let slice = &text[pos..];
+        if let Some(q1) = slice.find("[\"") {
+            if let Some(q2) = slice[q1..].find(']') {
+                let arr = &slice[q1..=q1 + q2];
+                if let Ok(v) = serde_json::from_str::<Vec<String>>(arr) {
+                    core_items = v;
+                }
+            }
+        }
+        // Look for 2-element numeric spell ID array (e.g. CoreItems([4,21],[4,21],...))
+        for seg in text.split("CoreItems(").skip(1) {
+            if let Some(end) = seg.find(']') {
+                if let Ok(nums) = serde_json::from_str::<Vec<i64>>(&seg[..=end]) {
+                    if nums.len() == 2 && nums.iter().all(|&n| n > 0 && n < 60) {
+                        spell_ids = nums;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(pos) = text.find("Runes(") {
+        let slice = &text[pos + 6..];
+        // Format: Runes(keystoneId, primaryPageId, "PrimaryName", [primaryIds], [primaryNames], secondaryPageId, "SecName", [secIds], [secNames], [statIds], ...)
+        let mut cursor = 0usize;
+        let parts: Vec<&str> = slice.split(',').collect();
+        if parts.len() >= 2 {
+            primary_tree_id = parts[1].trim().parse::<i64>().ok();
+        }
+        // Extract JSON arrays in order inside Runes(...)
+        let mut arrays: Vec<String> = Vec::new();
+        while let Some(a_start) = slice[cursor..].find('[') {
+            let abs_start = cursor + a_start;
+            if let Some(a_end) = slice[abs_start..].find(']') {
+                arrays.push(slice[abs_start..=abs_start + a_end].to_string());
+                cursor = abs_start + a_end + 1;
+                if arrays.len() >= 6 {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        if arrays.len() >= 5 {
+            primary_ids = serde_json::from_str(&arrays[0]).unwrap_or_default();
+            primary_names = serde_json::from_str(&arrays[1]).unwrap_or_default();
+            secondary_ids = serde_json::from_str(&arrays[2]).unwrap_or_default();
+            secondary_names = serde_json::from_str(&arrays[3]).unwrap_or_default();
+            stat_mod_ids = serde_json::from_str(&arrays[4]).unwrap_or_default();
+        }
+        // Extract secondaryTreeId right after primaryNames array
+        if let Some(p_end) = slice.find(&arrays.get(1).cloned().unwrap_or_default()) {
+            let after = &slice[p_end + arrays[1].len()..];
+            if let Some(num_tok) = after.trim_start_matches(',').split(',').next() {
+                secondary_tree_id = num_tok.trim().parse::<i64>().ok();
+            }
+        }
+    }
+
+    if let Some(pos) = text.find("Skills([") {
+        let slice = &text[pos + 7..];
+        if let Some(end) = slice.find(']') {
+            if let Ok(letters) = serde_json::from_str::<Vec<String>>(&slice[..=end]) {
+                skill_order = letters.join("");
+            }
+        }
+    }
+
+    let keystone = primary_names.first().cloned().unwrap_or_default();
+    let primary_rest: Vec<String> = primary_names.into_iter().skip(1).collect();
+
+    json!({
+        "champion": champion,
+        "opponent": Value::Null,
+        "position": position,
+        "coreBuilds": if core_items.is_empty() { json!([]) } else { json!([{ "items": core_items, "games": null, "winRate": null, "pickRate": null }]) },
+        "runes": if primary_ids.is_empty() { Value::Null } else { json!({
+            "keystone": keystone,
+            "primaryTreeId": primary_tree_id,
+            "primary": primary_rest,
+            "primaryIds": primary_ids,
+            "secondaryTreeId": secondary_tree_id,
+            "secondary": secondary_names,
+            "secondaryIds": secondary_ids,
+            "statModIds": stat_mod_ids,
+        })},
+        "summonerSpellIds": if spell_ids.is_empty() { Value::Null } else { json!(spell_ids) },
+        "skillOrder": skill_order,
         "source": "OP.GG",
     })
 }

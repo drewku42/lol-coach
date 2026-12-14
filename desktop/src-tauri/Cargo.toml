@@ -1,6 +1,6 @@
 [package]
 name = "lol-coach"
-version = "0.4.0"
+version = "0.5.0"
 description = "Native League of Legends coaching desktop app backed by the Riot API, OP.GG, and the local League Client."
 authors = ["drewku42"]
 license = "MIT"
@@ -15,9 +15,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

@@ -136,6 +136,12 @@ pub struct StoredConfig {
     pub auto_notify: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lcu_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_auto_show: Option<bool>,
     #[serde(flatten)]
     pub extra: HashMap<String, Value>,
 }
@@ -150,6 +156,9 @@ pub struct RuntimeConfig {
     pub minimize_to_tray: bool,
     pub auto_notify: bool,
     pub lcu_path: String,
+    pub flash_key: String,
+    pub overlay_enabled: bool,
+    pub overlay_auto_show: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -166,6 +175,9 @@ pub struct SafeSettingsView {
     pub minimize_to_tray: bool,
     pub auto_notify: bool,
     pub lcu_path: String,
+    pub flash_key: String,
+    pub overlay_enabled: bool,
+    pub overlay_auto_show: bool,
     pub config_file: String,
     pub platforms: Vec<String>,
 }
@@ -183,6 +195,9 @@ pub struct SettingsUpdate {
     pub minimize_to_tray: Option<bool>,
     pub auto_notify: Option<bool>,
     pub lcu_path: Option<String>,
+    pub flash_key: Option<String>,
+    pub overlay_enabled: Option<bool>,
+    pub overlay_auto_show: Option<bool>,
 }
 
 pub fn read_stored_config() -> StoredConfig {
@@ -212,6 +227,10 @@ pub fn load_config() -> RuntimeConfig {
         .or_else(|| env_clean("LOL_COACH_ANTHROPIC_API_KEY"))
         .unwrap_or_default();
     let chat_mode = clean_opt(file.chat_mode.as_deref()).unwrap_or_else(|| "auto".to_string());
+    let flash_key = match file.flash_key.as_deref() {
+        Some("D") | Some("d") => "D".to_string(),
+        _ => "F".to_string(),
+    };
 
     RuntimeConfig {
         api_key,
@@ -222,6 +241,9 @@ pub fn load_config() -> RuntimeConfig {
         minimize_to_tray: file.minimize_to_tray.unwrap_or(true),
         auto_notify: file.auto_notify.unwrap_or(true),
         lcu_path: file.lcu_path.unwrap_or_default(),
+        flash_key,
+        overlay_enabled: file.overlay_enabled.unwrap_or(true),
+        overlay_auto_show: file.overlay_auto_show.unwrap_or(true),
     }
 }
 
@@ -261,6 +283,9 @@ pub fn safe_settings_view() -> SafeSettingsView {
         minimize_to_tray: cfg.minimize_to_tray,
         auto_notify: cfg.auto_notify,
         lcu_path: cfg.lcu_path,
+        flash_key: cfg.flash_key,
+        overlay_enabled: cfg.overlay_enabled,
+        overlay_auto_show: cfg.overlay_auto_show,
         config_file: config_path().to_string_lossy().to_string(),
         platforms: all_platforms().iter().map(|s| s.to_string()).collect(),
     }
@@ -323,6 +348,16 @@ pub fn save_settings(update: SettingsUpdate) -> Result<SafeSettingsView, String>
     }
     if let Some(v) = update.auto_notify {
         obj.insert("autoNotify".to_string(), Value::Bool(v));
+    }
+    if let Some(fk) = update.flash_key {
+        let normalized = if fk.trim().eq_ignore_ascii_case("D") { "D" } else { "F" };
+        obj.insert("flashKey".to_string(), Value::String(normalized.to_string()));
+    }
+    if let Some(v) = update.overlay_enabled {
+        obj.insert("overlayEnabled".to_string(), Value::Bool(v));
+    }
+    if let Some(v) = update.overlay_auto_show {
+        obj.insert("overlayAutoShow".to_string(), Value::Bool(v));
     }
     if let Some(lcu) = update.lcu_path {
         let trimmed = lcu.trim();
