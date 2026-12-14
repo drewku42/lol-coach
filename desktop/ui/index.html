@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tact</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand-row">
+        <div class="brand-mark" aria-hidden="true">▲</div>
+        <div>
+          <div class="brand-name">Tact</div>
+          <div class="brand-sub">Desktop · v0.6</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-route="dashboard" type="button">
+          <span class="nav-ic">◈</span><span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-route="draft" type="button">
+          <span class="nav-ic">⚔</span><span>Draft &amp; Matchup</span>
+        </button>
+        <button class="nav-item" data-route="habits" type="button">
+          <span class="nav-ic">◎</span><span>Habits &amp; Macro</span>
+        </button>
+        <button class="nav-item" data-route="matches" type="button">
+          <span class="nav-ic">≡</span><span>Matches</span>
+        </button>
+        <button class="nav-item" data-route="live" type="button">
+          <span class="nav-ic">●</span><span>Live &amp; Overlay</span>
+        </button>
+        <button class="nav-item" data-route="settings" type="button">
+          <span class="nav-ic">⚙</span><span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div id="lcu-pill" class="lcu-pill offline" title="Local League Client status">
+          <span class="dot"></span>
+          <span id="lcu-text">League offline</span>
+        </div>
+        <div id="player-pill" class="player-pill muted small">Not configured</div>
+      </div>
+    </aside>
+
+    <div class="content-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title">Dashboard</h1>
+          <span id="rank-badge" class="rank-badge" hidden></span>
+        </div>
+        <div class="topbar-right">
+          <button id="update-btn" class="update-btn" type="button" hidden>Update Available</button>
+          <button id="refresh-btn" class="ghost" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <main id="view" class="main-view">
+        <p class="muted pad">Loading Tact…</p>
+      </main>
+    </div>
+  </div>
+
+  <div id="tip" class="tip" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

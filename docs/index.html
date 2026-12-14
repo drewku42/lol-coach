@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tact — Lightweight League of Legends Companion &amp; Single-Monitor HUD</title>
+  <meta name="description" content="Tact is a free, ad-free, pure Rust League of Legends companion. 5-factor Draft AI, 1-click LCU rune import, live adaptive Next Buy overlay, and ward review at ~42 MB RAM.">
+  <meta property="og:title" content="Tact — One-Monitor League Coaching. Zero Overwolf Bloat.">
+  <meta property="og:description" content="Pure Rust + Tauri 2 League companion. 5-factor Draft AI, 1-click rune/spell import, live Next Buy build adapter, and transparent single-monitor HUD in ~42 MB RAM.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://drewku42.github.io/tact/">
+  <link rel="canonical" href="https://drewku42.github.io/tact/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#0c0f14">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap nav-inner">
+      <a href="#top" class="wordmark" aria-label="Tact home">
+        <span class="wm-glyph" aria-hidden="true">▲</span>
+        <span class="wm-text">TACT</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#hud-preview">Live HUD</a>
+        <a href="#engine">Draft &amp; Builds</a>
+        <a href="#footprint">Footprint</a>
+        <a href="#compliance">Riot ToS</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="nav-gh" href="https://github.com/drewku42/tact" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a id="nav-download" class="btn btn-gold btn-sm" href="https://github.com/drewku42/tact/releases/latest">Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">Tauri 2 + Pure Rust · Windows, macOS &amp; Linux</p>
+          <h1>One-monitor League coaching. Zero Overwolf bloat.</h1>
+          <p class="lead">
+            Tact gives you 5-factor Champ Select pick predictions, 1-click rune and spell imports, and a transparent in-game HUD that adapts your next buy in real time — using ~42&nbsp;MB of RAM with zero ads and zero LLM latency.
+          </p>
+
+          <div class="dl-block">
+            <a id="hero-download" class="btn btn-gold btn-lg" href="https://github.com/drewku42/tact/releases/latest">
+              <span id="dl-label">Download Tact</span>
+              <span id="dl-sub" class="dl-sub">Latest release</span>
+            </a>
+            <a class="btn btn-outline btn-lg" href="https://github.com/drewku42/tact" target="_blank" rel="noopener noreferrer">View Source</a>
+          </div>
+
+          <div class="alt-platforms" id="alt-platforms">
+            <span class="muted">Other builds:</span>
+            <a id="dl-win" href="https://github.com/drewku42/tact/releases/latest">Windows (.exe / .msi)</a>
+            <span class="sep">·</span>
+            <a id="dl-mac" href="https://github.com/drewku42/tact/releases/latest">macOS Universal (.dmg)</a>
+            <span class="sep">·</span>
+            <a id="dl-lin" href="https://github.com/drewku42/tact/releases/latest">Linux (.AppImage / .deb)</a>
+          </div>
+
+          <dl class="hero-metrics">
+            <div>
+              <dt>Memory in-game</dt>
+              <dd class="mono">~42 MB</dd>
+            </div>
+            <div>
+              <dt>Installer size</dt>
+              <dd class="mono" id="release-size">~9 MB</dd>
+            </div>
+            <div>
+              <dt>Price &amp; Ads</dt>
+              <dd class="mono">$0 · None</dd>
+            </div>
+            <div>
+              <dt>Release</dt>
+              <dd class="mono" id="release-ver">v0.6.0</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- Interactive HUD Preview -->
+        <div class="hero-stage" id="hud-preview">
+          <div class="stage-bar">
+            <span class="stage-label">Interactive HUD Preview · Click a live match state</span>
+            <div class="scenario-tabs" role="tablist" aria-label="Mock match scenarios">
+              <button type="button" class="stab active" role="tab" aria-selected="true" data-scenario="ahead">Fed Assassin</button>
+              <button type="button" class="stab" role="tab" aria-selected="false" data-scenario="tanks">Armor + Healer</button>
+              <button type="button" class="stab" role="tab" aria-selected="false" data-scenario="farsight">14:00 Farsight</button>
+            </div>
+          </div>
+
+          <div class="rift-backdrop" aria-live="polite">
+            <div class="hud-window">
+              <div class="hud-head">
+                <div class="hud-brand">
+                  <span class="hud-mark">▲</span>
+                  <span id="sim-champ">Lucian · ADC</span>
+                  <span class="hud-live-tag">LIVE 127.0.0.1</span>
+                </div>
+                <span id="sim-clock" class="hud-clock mono">16:40</span>
+              </div>
+
+              <div class="hud-stats">
+                <div class="hud-tile">
+                  <span class="ht-k">CS / Min</span>
+                  <span id="sim-cspm" class="ht-v mono good">7.6</span>
+                  <span id="sim-cs-sub" class="ht-s">127 CS · On pace</span>
+                </div>
+                <div class="hud-tile">
+                  <span class="ht-k">K / D / A</span>
+                  <span id="sim-kda" class="ht-v mono">5/1/3</span>
+                  <span id="sim-gold-sub" class="ht-s">Lv 11 · 1,150g bag</span>
+                </div>
+                <div class="hud-tile">
+                  <span class="ht-k">Lane Items</span>
+                  <span id="sim-lane" class="ht-v mono good">+1,100g</span>
+                  <span id="sim-opp" class="ht-s">vs Smolder</span>
+                </div>
+                <div class="hud-tile">
+                  <span class="ht-k">Team Items</span>
+                  <span id="sim-team" class="ht-v mono good">+1,650g</span>
+                  <span id="sim-vis" class="ht-s">Vis 14 · CW ✓</span>
+                </div>
+              </div>
+
+              <div id="sim-nextbuy" class="hud-nextbuy high"></div>
+              <div id="sim-focuses" class="hud-focuses"></div>
+              <div id="sim-nudges" class="hud-nudges"></div>
+
+              <div class="hud-foot mono">Ctrl+Shift+H hide · Ctrl+Shift+O unlock &amp; move</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footprint Comparison -->
+    <section class="section border-top" id="footprint">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Engineered for Frame Rate</p>
+          <h2>Native Rust instead of a hidden Chrome browser.</h2>
+          <p class="section-sub">
+            Most League apps ship a bundled Chromium browser or run inside Overwolf's ad framework. Tact compiles directly to native machine code with Tauri 2 and uses your OS's built-in webview.
+          </p>
+        </div>
+
+        <div class="bench-list">
+          <div class="bench-row is-tact">
+            <div class="bench-meta">
+              <strong>Tact (Rust + Tauri 2)</strong>
+              <span class="muted">No ads · No Overwolf · Signed auto-updates</span>
+            </div>
+            <div class="bench-bar-wrap">
+              <div class="bench-bar tact-bar" style="width: 4%"></div>
+            </div>
+            <div class="bench-val mono">~42 MB RAM</div>
+          </div>
+
+          <div class="bench-row">
+            <div class="bench-meta">
+              <strong>Typical Electron Companion</strong>
+              <span class="muted">Bundled Chromium + Node.js runtime</span>
+            </div>
+            <div class="bench-bar-wrap">
+              <div class="bench-bar other-bar" style="width: 48%"></div>
+            </div>
+            <div class="bench-val mono">~650 MB RAM</div>
+          </div>
+
+          <div class="bench-row">
+            <div class="bench-meta">
+              <strong>Overwolf Overlay Suites</strong>
+              <span class="muted">Overwolf host + video ads + telemetry</span>
+            </div>
+            <div class="bench-bar-wrap">
+              <div class="bench-bar other-bar" style="width: 100%"></div>
+            </div>
+            <div class="bench-val mono">~1,350 MB RAM</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Deterministic Engine -->
+    <section class="section border-top" id="engine">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">100% Deterministic Engine</p>
+          <h2>Real telemetry and transparent math. Zero black-box fluff.</h2>
+        </div>
+
+        <!-- Feature 01 -->
+        <div class="feature-split">
+          <div class="feature-text">
+            <span class="feature-num mono">01 · CHAMP SELECT</span>
+            <h3>5-Factor Draft Pick Engine + 1-Click Client Import</h3>
+            <p>
+              The moment Champ Select pops, Tact reads your lobby over League's local LCU API and scores picks from <em>your own champion pool</em> — combining Riot Champion Mastery v4, Bayesian-shrunk recent WR &amp; GD@15, parallel OP.GG matchup counters, bot-lane/comp synergy, and AD/AP damage balance.
+            </p>
+            <p>
+              Lock in and push OP.GG runes and summoner spells straight into the League Client in a single click — respecting your Flash-on-D or Flash-on-F preference.
+            </p>
+          </div>
+
+          <div class="feature-visual">
+            <div class="mock-panel">
+              <div class="mp-head">
+                <span>5-Factor Pick Engine · ADC</span>
+                <span class="muted mono">vs Smolder · Ally Nami</span>
+              </div>
+              <div class="pick-row top">
+                <div class="pick-top">
+                  <strong>Lucian</strong>
+                  <span class="wr-badge good mono">54.8% pred</span>
+                </div>
+                <div class="factor-row mono">
+                  <span class="fc pos">+2.4% Comfort &amp; Mastery</span>
+                  <span class="fc pos">+1.9% vs Smolder (OP.GG)</span>
+                  <span class="fc pos">+1.6% Enchanter Synergy</span>
+                </div>
+              </div>
+              <div class="pick-row">
+                <div class="pick-top">
+                  <strong>Kai'Sa</strong>
+                  <span class="wr-badge good mono">53.2% pred</span>
+                </div>
+                <div class="factor-row mono">
+                  <span class="fc pos">+1.5% Fixes AD/AP Balance</span>
+                  <span class="fc pos">+1.2% Tank Shred</span>
+                  <span class="fc pos">+0.9% Comfort</span>
+                </div>
+              </div>
+              <div class="pick-row">
+                <div class="pick-top">
+                  <strong>Jhin</strong>
+                  <span class="wr-badge mono">50.1% pred</span>
+                </div>
+                <div class="factor-row mono">
+                  <span class="fc neg">-0.9% Full AD Comp</span>
+                  <span class="fc pos">+1.1% Safe Blind</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Feature 02 -->
+        <div class="feature-split reverse">
+          <div class="feature-text">
+            <span class="feature-num mono">02 · LIVE BUILD ADAPTER</span>
+            <h3>Comp-aware pre-game pivots that update as the match unfolds</h3>
+            <p>
+              Static build guides tell you to build the same 3 items every game. Tact separates Crit ADCs, On-Hit ADCs, Lethality, AP Carries, and Bruisers, respects Last Whisper slot exclusivity (combining Healing + Tanks into Mortal Reminder in one slot), and keeps watching live via Riot's <code>127.0.0.1:2999</code> Live Client API.
+            </p>
+            <p>
+              If the enemy Zed hits 6/1 or two tanks stack Plated Steelcaps and Chain Vest, your HUD surfaces the exact counter-component — and clears the callout the moment it appears in your inventory.
+            </p>
+          </div>
+
+          <div class="feature-visual">
+            <div class="mock-panel">
+              <div class="mp-head">
+                <span>Archetype-Aware Comp Pivots</span>
+                <span class="muted mono">Crit ADC · Lucian</span>
+              </div>
+              <div class="pivot-item high">
+                <div class="pi-head">
+                  <strong>Anti-Heal + Armor Pen</strong>
+                  <span class="mono">Mortal Reminder</span>
+                </div>
+                <p class="muted">Combines Grievous Wounds (Soraka, Aatrox) and 35% Armor Pen (Amumu) in one Last Whisper slot. Never double-buys LDR.</p>
+              </div>
+              <div class="pivot-item medium">
+                <div class="pi-head">
+                  <strong>CC Survival</strong>
+                  <span class="mono">Quicksilver Sash (1,300g)</span>
+                </div>
+                <p class="muted">Enemy pick suppression (Malzahar). Sit on QSS after 2-item core; upgrade to Mercurial Scimitar last.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Feature 03 -->
+        <div class="feature-split">
+          <div class="feature-text">
+            <span class="feature-num mono">03 · POST-GAME &amp; HABITS</span>
+            <h3>Ward blind-window detection, death maps, and automated focuses</h3>
+            <p>
+              When the Nexus falls, Tact pulls the Match-v5 timeline, maps every death by zone and game phase, flags any 4.5+ minute ward drought where you played blind, and scores up to 3 active coaching focuses automatically toward your rank goal.
+            </p>
+          </div>
+
+          <div class="feature-visual">
+            <div class="mock-panel">
+              <div class="mp-head">
+                <span>Ward Cadence · Last Ranked Solo</span>
+                <span class="muted mono">9 placed · 2 CW</span>
+              </div>
+              <div class="drought-pill mono">Blind window flagged: 15:20 → 21:05 (5.8m)</div>
+              <div class="ward-tags mono">
+                <span class="wt">02:45 · Yellow (~Bot Tri)</span>
+                <span class="wt cw">07:10 · CW (~Dragon Pit)</span>
+                <span class="wt">11:30 · Yellow (~River)</span>
+                <span class="wt blue">21:05 · Blue (~Baron)</span>
+                <span class="wt cw">24:40 · CW (~Mid Brush)</span>
+              </div>
+              <div class="focus-check-row">
+                <span class="muted">Active Focus: &ge; 2 Control Wards / game</span>
+                <span class="mono good">PASS (4 of 5 games)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Riot Compliance & Architecture -->
+    <section class="section border-top" id="compliance">
+      <div class="wrap compliance-grid">
+        <div>
+          <p class="eyebrow">Built by the Rules</p>
+          <h2>100% Riot API &amp; Vanguard compliant.</h2>
+          <p class="section-sub">
+            Tact never injects into the League process, never hooks DirectX, and never reads game memory. It runs as a standard Borderless desktop window powered exclusively by Riot's official endpoints.
+          </p>
+        </div>
+        <ul class="spec-list">
+          <li>
+            <strong>Official Local APIs Only</strong>
+            <span>Uses League Client API (LCU lockfile) for Champ Select &amp; rune import, plus Riot's local Live Client Data API (<code>127.0.0.1:2999</code>) in-game.</span>
+          </li>
+          <li>
+            <strong>No Hidden Timers or Scripts</strong>
+            <span>Zero jungle-camp respawn hacking, zero summoner-spell tracking timers, and zero automated inputs during gameplay.</span>
+          </li>
+          <li>
+            <strong>Ed25519 Signed Auto-Updates</strong>
+            <span>Every release is compiled in open GitHub Actions and cryptographically verified before Tact installs an update.</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Final CTA -->
+    <section class="section border-top cta-band">
+      <div class="wrap cta-inner">
+        <h2>Ready to climb without the bloat?</h2>
+        <p class="section-sub">Free forever. Open source. Built for players who want clean decisions, not 40-tab stat walls.</p>
+        <div class="cta-actions">
+          <a id="footer-download" class="btn btn-gold btn-lg" href="https://github.com/drewku42/tact/releases/latest">Download Tact</a>
+          <a class="btn btn-outline btn-lg" href="https://github.com/drewku42/tact/releases" target="_blank" rel="noopener noreferrer">All Releases &amp; Checksums</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-top">
+        <span class="wordmark">
+          <span class="wm-glyph" aria-hidden="true">▲</span>
+          <span class="wm-text">TACT</span>
+        </span>
+        <div class="footer-links">
+          <a href="https://github.com/drewku42/tact" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/drewku42/tact/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/drewku42/tact/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        </div>
+      </div>
+      <p class="riot-disclaimer">
+        Tact isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+      </p>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
