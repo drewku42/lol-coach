@@ -16,12 +16,13 @@ function shortFocusLabel(f) {
   const cur = Number.isInteger(f.current) ? f.current : Number(f.current).toFixed(1);
   const thr = Number.isInteger(f.threshold) ? f.threshold : Number(f.threshold).toFixed(1);
   if (f.metric === 'control_wards') return `CW ${cur}/${thr}`;
-  if (f.metric === 'early_deaths') return `Early Deaths ${cur}/${thr}`;
-  if (f.metric === 'mid_deaths') return `Mid Deaths ${cur}/${thr}`;
+  if (f.metric === 'early_deaths') return `Early ${cur}/${thr}`;
+  if (f.metric === 'mid_deaths') return `Mid ${cur}/${thr}`;
+  if (f.metric === 'deaths') return `Deaths ${cur}/${thr}`;
   if (f.metric === 'cs_per_min') return `CS/m ${cur}/${thr}`;
   if (f.metric === 'cs_at_10') return `CS@10 ${cur}/${thr}`;
   if (f.metric === 'gold_diff_15') return `GD ${signed(f.current)}`;
-  return `${t.slice(0, 18)} ${cur}/${thr}`;
+  return `${t.slice(0, 14)} ${cur}/${thr}`;
 }
 
 function applyMode({ clickThrough, opacity }) {
@@ -154,8 +155,18 @@ function renderHud(snap) {
   }
 }
 
-btnLock.onclick = () => invoke('toggle_overlay_click_through');
-btnHide.onclick = () => invoke('set_overlay_visible', { visible: false, mock: false });
+btnLock.onclick = () => invoke('toggle_overlay_click_through').catch(() => {});
+btnHide.onclick = () => invoke('set_overlay_visible', { visible: false, mock: false }).catch(() => {});
+
+// Storybook / browser preview bridge (allows visual testing outside Tauri without modifying production IPC)
+window.addEventListener('message', (ev) => {
+  const msg = ev.data;
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'tact-storybook-state') {
+    if (msg.mode) applyMode(msg.mode);
+    if ('hud' in msg) renderHud(msg.hud);
+  }
+});
 
 async function boot() {
   listen('live-hud', renderHud);

@@ -208,7 +208,7 @@ fn position_overlay_top_center(app: &AppHandle) {
         return;
     };
     let scale = mon.scale_factor();
-    let expected_w = (920.0 * scale).round() as i32;
+    let expected_w = (1240.0 * scale).round() as i32;
     let win_w = w
         .outer_size()
         .map(|s| s.width as i32)
