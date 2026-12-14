@@ -192,11 +192,44 @@ fn champ_name_by_id(static_data: &StaticData, id: i64) -> Option<String> {
     static_data.champions.get(&id.to_string()).cloned()
 }
 
+static OVERLAY_POSITIONED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn position_overlay_top_center(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let monitor = w
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(mon) = monitor else {
+        return;
+    };
+    let scale = mon.scale_factor();
+    let expected_w = (780.0 * scale).round() as i32;
+    let win_w = w
+        .outer_size()
+        .map(|s| s.width as i32)
+        .ok()
+        .filter(|&width| width >= 200)
+        .unwrap_or(expected_w);
+    let mon_pos = mon.position();
+    let mon_w = mon.size().width as i32;
+    let x = mon_pos.x + ((mon_w - win_w) / 2).max(0);
+    let y = mon_pos.y + (8.0 * scale).round() as i32;
+    let _ = w.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
+}
+
 fn apply_overlay_visibility(app: &AppHandle, visible: bool, click_through: bool) {
     if let Some(w) = app.get_webview_window("overlay") {
         let _ = w.set_ignore_cursor_events(click_through);
         if visible {
             let _ = w.show();
+            if !OVERLAY_POSITIONED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                position_overlay_top_center(app);
+            }
         } else {
             let _ = w.hide();
         }
@@ -704,6 +737,12 @@ async fn toggle_overlay_click_through(
 }
 
 #[tauri::command]
+async fn reset_overlay_position(app: AppHandle) -> Result<Value, String> {
+    position_overlay_top_center(&app);
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
 async fn check_for_update(app: AppHandle) -> Result<Value, String> {
     let current = app.package_info().version.to_string();
     let updater = app
@@ -1077,6 +1116,7 @@ pub fn run() {
             }
             let _ = tray_builder.build(app);
 
+            position_overlay_top_center(app.handle());
             register_overlay_shortcuts(app.handle(), watcher_ct.clone());
             spawn_background_watchers(
                 app.handle().clone(),
@@ -1115,6 +1155,7 @@ pub fn run() {
             get_overlay_state,
             set_overlay_visible,
             toggle_overlay_click_through,
+            reset_overlay_position,
             check_for_update,
             install_update,
             get_live_game,

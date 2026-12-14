@@ -84,6 +84,8 @@ pub struct LiveHudSnapshot {
     pub team_gold_diff: i64,
     pub lane_gold_diff: Option<i64>,
     pub lane_opponent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub man_advantage: Option<String>,
     pub next_buy: Option<LiveNextBuy>,
     pub focuses: Vec<LiveFocusTrack>,
     pub nudges: Vec<EarpieceNudge>,
@@ -413,17 +415,30 @@ pub fn parse_live_payload(
     let mut my_item_ids: Vec<i64> = Vec::new();
     let mut lane_opp_gold: Option<i64> = None;
     let mut lane_opp_name: Option<String> = None;
+    let mut alive_allies = 0usize;
+    let mut alive_enemies = 0usize;
+    let mut min_enemy_respawn: Option<f64> = None;
+    let mut control_ward_stack = 0i64;
 
     for p in players {
         let team = p["team"].as_str().unwrap_or("");
         let pos = norm_pos(p["position"].as_str().unwrap_or("")).to_string();
         let champ = p["championName"].as_str().unwrap_or("?").to_string();
+        let is_dead = p["isDead"].as_bool().unwrap_or(false);
+        let respawn = p["respawnTimer"].as_f64().unwrap_or(0.0);
         let (ig, ids) = item_value_of(p);
         let sc = &p["scores"];
         let is_me = std::ptr::eq(p, me_row);
         if is_me {
             my_item_gold = ig;
             my_item_ids = ids.clone();
+            if let Some(items) = p["items"].as_array() {
+                for it in items {
+                    if it["itemID"].as_i64() == Some(2055) {
+                        control_ward_stack += it["count"].as_i64().unwrap_or(1).max(1);
+                    }
+                }
+            }
         }
         let row = LivePlayerGold {
             champion: champ.clone(),
@@ -438,9 +453,20 @@ pub fn parse_live_payload(
         };
         if team == my_team {
             ally_gold += ig;
+            if !is_dead {
+                alive_allies += 1;
+            }
             allies.push(row);
         } else {
             enemy_gold += ig;
+            if !is_dead {
+                alive_enemies += 1;
+            } else if respawn >= 4.0 {
+                min_enemy_respawn = Some(match min_enemy_respawn {
+                    Some(cur) => cur.min(respawn),
+                    None => respawn,
+                });
+            }
             if !my_role.is_empty() && pos == my_role {
                 lane_opp_gold = Some(ig);
                 lane_opp_name = Some(champ);
@@ -448,6 +474,12 @@ pub fn parse_live_payload(
             enemies.push(row);
         }
     }
+
+    let man_advantage = if enemies.len() >= 2 && alive_allies > alive_enemies {
+        min_enemy_respawn.map(|sec| format!("{alive_allies}v{alive_enemies} · {}s", sec.round() as i64))
+    } else {
+        None
+    };
 
     let scores = &me_row["scores"];
     let kills = scores["kills"].as_i64().unwrap_or(0);
@@ -467,24 +499,57 @@ pub fn parse_live_payload(
         None
     };
 
-    let has_control_ward = my_item_ids.contains(&2055);
+    let has_control_ward = control_ward_stack > 0 || my_item_ids.contains(&2055);
     let has_farsight = my_item_ids.contains(&3363);
     let has_yellow_trinket = my_item_ids.contains(&3340);
 
     let lane_gold_diff = lane_opp_gold.map(|og| (my_item_gold + current_gold) - og);
     let team_gold_diff = ally_gold - enemy_gold;
 
-    // Live focus tracking
+    // Count exact early (<14m) and mid (14-25m) deaths from live ChampionKill events when present.
+    let mut ev_early_deaths = 0i64;
+    let mut ev_mid_deaths = 0i64;
+    let mut has_kill_events = false;
+    let me_summoner = me_row["summonerName"].as_str().unwrap_or("");
+    let me_game_name = me_row["riotIdGameName"].as_str().unwrap_or(my_name);
+    if let Some(evs) = data["events"]["Events"].as_array() {
+        for ev in evs {
+            if ev["EventName"].as_str() == Some("ChampionKill") {
+                has_kill_events = true;
+                let victim = ev["VictimName"].as_str().unwrap_or("");
+                let is_me_victim = (!me_game_name.is_empty() && victim.eq_ignore_ascii_case(me_game_name))
+                    || (!me_summoner.is_empty() && victim.eq_ignore_ascii_case(me_summoner))
+                    || (!my_riot_id.is_empty() && victim.eq_ignore_ascii_case(my_riot_id));
+                if is_me_victim {
+                    let t = ev["EventTime"].as_f64().unwrap_or(0.0);
+                    if t <= 840.0 {
+                        ev_early_deaths += 1;
+                    } else if t <= 1500.0 {
+                        ev_mid_deaths += 1;
+                    }
+                }
+            }
+        }
+    }
+    let early_deaths_live = if has_kill_events || game_time > 840.0 {
+        if has_kill_events { ev_early_deaths } else { deaths }
+    } else {
+        deaths
+    };
+    let mid_deaths_live = if has_kill_events { ev_mid_deaths } else { deaths };
+
+    // Live focus tracking (keep user's adopted focuses visible throughout the match!)
     let mut focuses = Vec::new();
     for f in active_focuses.iter().filter(|x| x.status == "active") {
         let cur = match f.metric.as_str() {
             "deaths" => Some(deaths as f64),
-            "early_deaths" if game_time <= 840.0 => Some(deaths as f64),
-            "mid_deaths" if game_time > 840.0 && game_time <= 1500.0 => Some(deaths as f64),
+            "early_deaths" => Some(early_deaths_live as f64),
+            "mid_deaths" if game_time > 840.0 => Some(mid_deaths_live as f64),
             "cs_per_min" => Some(cs_per_min),
             "cs_at_10" if game_time <= 660.0 => Some(cs as f64),
+            "gold_diff_15" => lane_gold_diff.map(|g| g as f64),
             "vision_per_min" => Some(round_dec(ward_score / mins, 2)),
-            "control_wards" => Some(if has_control_ward { 1.0 } else { 0.0 }),
+            "control_wards" => Some(control_ward_stack as f64),
             _ => None,
         };
         if let Some(val) = cur {
@@ -553,6 +618,7 @@ pub fn parse_live_payload(
         team_gold_diff,
         lane_gold_diff,
         lane_opponent: lane_opp_name,
+        man_advantage,
         next_buy,
         focuses,
         nudges,
@@ -714,10 +780,11 @@ pub fn mock_snapshot(scenario: &str) -> LiveHudSnapshot {
                 team_gold_diff: 500,
                 lane_gold_diff: Some(850),
                 lane_opponent: Some("Jinx".into()),
+                man_advantage: None,
                 next_buy,
                 focuses: vec![
-                    LiveFocusTrack { title: "CS / min".into(), metric: "cs_per_min".into(), current: 8.2, threshold: 7.0, op: ">=".into(), passing: true },
-                    LiveFocusTrack { title: "Mid Deaths".into(), metric: "mid_deaths".into(), current: 2.0, threshold: 2.0, op: "<=".into(), passing: true },
+                    LiveFocusTrack { title: "Buy control wards".into(), metric: "control_wards".into(), current: 1.0, threshold: 2.0, op: ">=".into(), passing: false },
+                    LiveFocusTrack { title: "Survive early game".into(), metric: "early_deaths".into(), current: 1.0, threshold: 1.0, op: "<=".into(), passing: true },
                 ],
                 nudges: vec![EarpieceNudge {
                     severity: "info".into(),
@@ -767,10 +834,11 @@ pub fn mock_snapshot(scenario: &str) -> LiveHudSnapshot {
                 team_gold_diff: 1100,
                 lane_gold_diff: Some(920),
                 lane_opponent: Some("Smolder".into()),
+                man_advantage: None,
                 next_buy,
                 focuses: vec![
-                    LiveFocusTrack { title: "CS / min".into(), metric: "cs_per_min".into(), current: 7.8, threshold: 7.0, op: ">=".into(), passing: true },
-                    LiveFocusTrack { title: "Control Wards".into(), metric: "control_wards".into(), current: 0.0, threshold: 1.0, op: ">=".into(), passing: false },
+                    LiveFocusTrack { title: "Buy control wards".into(), metric: "control_wards".into(), current: 0.0, threshold: 2.0, op: ">=".into(), passing: false },
+                    LiveFocusTrack { title: "Survive early game".into(), metric: "early_deaths".into(), current: 1.0, threshold: 1.0, op: "<=".into(), passing: true },
                 ],
                 nudges: build_earpiece_nudges(875.0, "adc", 9, 1150, 3, 1, 7.8, false, false, true, Some(920)),
                 allies: vec![],
@@ -830,10 +898,11 @@ pub fn mock_snapshot(scenario: &str) -> LiveHudSnapshot {
                 team_gold_diff: 1250,
                 lane_gold_diff: Some(1120),
                 lane_opponent: Some("Smolder".into()),
+                man_advantage: Some("5v3 · 24s".into()),
                 next_buy,
                 focuses: vec![
-                    LiveFocusTrack { title: "CS / min".into(), metric: "cs_per_min".into(), current: 7.8, threshold: 7.0, op: ">=".into(), passing: true },
-                    LiveFocusTrack { title: "Mid Deaths".into(), metric: "mid_deaths".into(), current: 1.0, threshold: 2.0, op: "<=".into(), passing: true },
+                    LiveFocusTrack { title: "Buy control wards".into(), metric: "control_wards".into(), current: 1.0, threshold: 2.0, op: ">=".into(), passing: false },
+                    LiveFocusTrack { title: "Survive early game".into(), metric: "early_deaths".into(), current: 1.0, threshold: 1.0, op: "<=".into(), passing: true },
                 ],
                 nudges: build_earpiece_nudges(930.0, "adc", 10, 1450, 4, 1, 7.8, true, true, false, Some(1120)),
                 allies: vec![],

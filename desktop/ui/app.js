@@ -945,6 +945,7 @@ async function renderLive() {
       </div>
       <div class="row" style="margin-bottom:10px">
         <button id="ov-unlock" type="button">${ov.clickThrough ? 'Unlock to Drag / Move' : 'Lock Click-Through'}</button>
+        <button id="ov-center" type="button">Snap to Top-Center</button>
         <button id="ov-hide" class="ghost" type="button">Hide Overlay</button>
       </div>
       <div class="small muted">
@@ -989,6 +990,10 @@ async function renderLive() {
     const res = await invoke('toggle_overlay_click_through');
     showToast(res.clickThrough ? 'Overlay locked (click-through)' : 'Overlay unlocked — drag to reposition');
     await renderLive();
+  };
+  document.getElementById('ov-center').onclick = async () => {
+    await invoke('reset_overlay_position');
+    showToast('Overlay snapped to top-center of monitor');
   };
   document.getElementById('ov-hide').onclick = async () => {
     await invoke('set_overlay_visible', { visible: false, mock: false });

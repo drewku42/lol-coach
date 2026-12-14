@@ -7,27 +7,25 @@
   <link rel="stylesheet" href="overlay.css">
 </head>
 <body>
-  <div id="hud" class="hud locked">
-    <div id="drag-bar" class="hud-head" data-tauri-drag-region>
-      <div class="hud-brand" data-tauri-drag-region>
+  <div id="hud" class="hud-wrap locked">
+    <div id="bar" class="bar" data-tauri-drag-region>
+      <div class="bar-brand" data-tauri-drag-region>
         <span class="mark">▲</span>
-        <span id="hud-champ">Tact</span>
         <span id="hud-mock" class="badge mock" hidden>PREVIEW</span>
       </div>
-      <div class="hud-right">
-        <span id="hud-clock" class="clock">--:--</span>
-        <button id="btn-lock" class="hud-btn" type="button" title="Lock click-through (Ctrl+Shift+O)" hidden>Lock</button>
-        <button id="btn-hide" class="hud-btn" type="button" title="Hide (Ctrl+Shift+H)" hidden>✕</button>
+
+      <div id="hud-strip" class="strip">
+        <span class="muted small">Waiting for League match…</span>
+      </div>
+
+      <div class="bar-controls" id="bar-controls" hidden>
+        <span class="drag-hint" data-tauri-drag-region>Drag</span>
+        <button id="btn-lock" class="hud-btn" type="button" title="Lock click-through (Ctrl+Shift+O)">Lock</button>
+        <button id="btn-hide" class="hud-btn" type="button" title="Hide (Ctrl+Shift+H)">✕</button>
       </div>
     </div>
 
-    <div id="hud-body" class="hud-body">
-      <div class="muted small">Waiting for active League match…</div>
-    </div>
-
-    <div id="hud-foot" class="hud-foot">
-      <span id="hud-hint">Ctrl+Shift+H hide · Ctrl+Shift+O move</span>
-    </div>
+    <div id="sub-strip" class="sub-strip" hidden></div>
   </div>
   <script type="module" src="overlay.js"></script>
 </body>
