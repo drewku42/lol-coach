@@ -501,11 +501,14 @@ async fn get_champ_select(state: State<'_, AppState>) -> Result<Value, String> {
 
     let my_team: Vec<Value> = sess.my_team.iter().map(map_slot).collect();
     let their_team: Vec<Value> = sess.their_team.iter().map(map_slot).collect();
-    let bans: Vec<String> = sess
-        .bans
-        .iter()
-        .filter_map(|&id| champ_name_by_id(&static_data, id))
-        .collect();
+    let map_bans = |ids: &[i64]| -> Vec<String> {
+        ids.iter()
+            .filter_map(|&id| champ_name_by_id(&static_data, id))
+            .collect()
+    };
+    let my_team_bans = map_bans(&sess.my_team_bans);
+    let their_team_bans = map_bans(&sess.their_team_bans);
+    let bans = map_bans(&sess.bans);
     let my_champion = champ_name_by_id(&static_data, sess.my_champion_id);
     let enemy_laner = sess
         .their_team
@@ -521,6 +524,8 @@ async fn get_champ_select(state: State<'_, AppState>) -> Result<Value, String> {
         "myTeam": my_team,
         "theirTeam": their_team,
         "bans": bans,
+        "myTeamBans": my_team_bans,
+        "theirTeamBans": their_team_bans,
     }))
 }
 
@@ -563,11 +568,12 @@ async fn analyze_draft_cmd(state: State<'_, AppState>, input: DraftInput) -> Res
         .filter(|s| !s.is_empty());
     let role = input.my_role.trim().to_lowercase();
 
+    let candidates = candidate_pool_for_role(&input, &records, &masteries, 5);
+
     // Parallel OP.GG pairwise matchup fetches for the top 5 candidate picks when enemy laner is known
     let mut candidate_signals: HashMap<String, CandidateMatchupSignal> = HashMap::new();
     if let Some(opp) = opp_c {
-        let candidates = candidate_pool_for_role(&input, &records, &masteries, 5);
-        let fetched: Vec<(String, Option<Value>)> = stream::iter(candidates.into_iter().map(|c| {
+        let fetched: Vec<(String, Option<Value>)> = stream::iter(candidates.iter().cloned().map(|c| {
             let opgg = state.opgg.clone();
             let role_c = role.clone();
             let opp_s = opp.to_string();
@@ -597,7 +603,8 @@ async fn analyze_draft_cmd(state: State<'_, AppState>, input: DraftInput) -> Res
         }
     }
 
-    let opgg_data = match (my_c, opp_c) {
+    let build_champ = my_c.or_else(|| candidates.first().map(String::as_str));
+    let opgg_data = match (build_champ, opp_c) {
         (Some(me), Some(opp)) => match state.opgg.matchup(me, opp, &role).await {
             Ok(v) => Some(v),
             Err(_) => state.opgg.champion_build(me, &role, "emerald_plus").await.ok(),
@@ -1004,6 +1011,7 @@ fn spawn_background_watchers(
     tauri::async_runtime::spawn(async move {
         let mut last_phase = String::new();
         let mut last_connected = false;
+        let mut last_cs_fingerprint = String::new();
         loop {
             let status = lcu::poll_status().await;
             let changed = status.connected != last_connected || status.phase != last_phase;
@@ -1020,7 +1028,20 @@ fn spawn_background_watchers(
             }
 
             if entered_champ_select {
+                last_cs_fingerprint.clear();
                 let _ = app_lcu.emit("champ-select-entered", ());
+            }
+
+            if status.phase == "ChampSelect" {
+                if let Ok(Some(sess)) = lcu::get_champ_select_session().await {
+                    let fp = serde_json::to_string(&sess).unwrap_or_default();
+                    if fp != last_cs_fingerprint {
+                        last_cs_fingerprint = fp;
+                        let _ = app_lcu.emit("champ-select-updated", ());
+                    }
+                }
+            } else if !last_cs_fingerprint.is_empty() {
+                last_cs_fingerprint.clear();
             }
 
             if just_finished {
@@ -1055,8 +1076,9 @@ fn spawn_background_watchers(
             }
 
             last_connected = status.connected;
-            last_phase = status.phase;
-            tokio::time::sleep(Duration::from_secs(4)).await;
+            last_phase = status.phase.clone();
+            let sleep_secs = if status.phase == "ChampSelect" { 2 } else { 4 };
+            tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
         }
     });
 
@@ -1102,20 +1124,29 @@ fn spawn_background_watchers(
 fn spawn_dev_ui_reloader(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let ui_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ui");
-        let watched = ["overlay.html", "overlay.css", "overlay.js", "prototypes.js"];
-        let snapshot = || -> Vec<Option<std::time::SystemTime>> {
-            watched
+        let overlay_files = ["overlay.html", "overlay.css", "overlay.js", "prototypes.js"];
+        let main_files = ["index.html", "style.css", "app.js", "draft_view.js"];
+        let snapshot = |files: &[&str]| -> Vec<Option<std::time::SystemTime>> {
+            files
                 .iter()
                 .map(|f| std::fs::metadata(ui_dir.join(f)).and_then(|m| m.modified()).ok())
                 .collect()
         };
-        let mut last = snapshot();
+        let mut last_ov = snapshot(&overlay_files);
+        let mut last_main = snapshot(&main_files);
         loop {
             tokio::time::sleep(Duration::from_millis(600)).await;
-            let cur = snapshot();
-            if cur != last {
-                last = cur;
+            let cur_ov = snapshot(&overlay_files);
+            if cur_ov != last_ov {
+                last_ov = cur_ov;
                 if let Some(w) = app.get_webview_window("overlay") {
+                    let _ = w.eval("window.location.reload()");
+                }
+            }
+            let cur_main = snapshot(&main_files);
+            if cur_main != last_main {
+                last_main = cur_main;
+                if let Some(w) = app.get_webview_window("main") {
                     let _ = w.eval("window.location.reload()");
                 }
             }

@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tact Draft Board Storybook</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { overflow: auto; }
+    .sb-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      background: #0d1118;
+      border-bottom: 1px solid #232d3f;
+      font-size: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+    .sb-bar strong { color: var(--gold); }
+    .sb-btn {
+      padding: 4px 10px;
+      font-size: 11.5px;
+      border-radius: 6px;
+      background: #171e2b;
+      border: 1px solid #2b374d;
+      color: #c5d1e5;
+    }
+    .sb-btn.active { border-color: #2ce6c2; color: #34f0cb; background: rgba(44, 230, 194, 0.12); }
+    #sb-stage { padding: 10px 12px 24px; background: #0a0d12; min-height: calc(100vh - 42px); }
+    .db-shell { min-height: auto; }
+  </style>
+</head>
+<body class="draft-route">
+  <div class="sb-bar">
+    <strong>▲ Tact Draft Board Storybook</strong>
+    <button type="button" class="sb-btn active" data-story="locked">1. Full 5v5 Locked Draft</button>
+    <button type="button" class="sb-btn" data-story="mid">2. Mid-Draft (Blind Picks)</button>
+    <span style="flex:1"></span>
+    <span id="sb-dims" style="color:#8f9bb0">Testing real draft_view.js + style.css</span>
+  </div>
+  <div id="sb-stage"></div>
+
+  <script type="module">
+    import { renderDraftBoard, createDemoDraftState, ROLES } from './draft_view.js';
+
+    const DD = 'https://ddragon.leagueoflegends.com/cdn';
+    const DD_VER = '15.23.1';
+    const CHAMP_KEY = {
+      "Kai'Sa": 'Kaisa', "Cho'Gath": 'Chogath', "Kha'Zix": 'Khazix', "Miss Fortune": 'MissFortune',
+      "Lee Sin": 'LeeSin', "Dr. Mundo": 'DrMundo', "Jarvan IV": 'JarvanIV', "Master Yi": 'MasterYi',
+      "Tahm Kench": 'TahmKench', "Twisted Fate": 'TwistedFate', "Xin Zhao": 'XinZhao',
+    };
+    const ITEM_KEY = {
+      'Essence Reaver': '3508', 'Navori Flickerblade': '6675', 'Infinity Edge': '3031',
+      'Kraken Slayer': '6672', 'Guinsoo\'s Rageblade': '3124', 'Nashor\'s Tooth': '3115',
+      'Mortal Reminder': '3033', 'Lord Dominik\'s Regards': '3036', 'Collector': '6676',
+    };
+    const SPELL_KEY = { Flash: 'SummonerFlash', Barrier: 'SummonerBarrier', Heal: 'SummonerHeal', Cleanse: 'SummonerBoost' };
+
+    function iconFn(kind, name, size = 22) {
+      if (!name) return '';
+      if (kind === 'champion') {
+        const key = CHAMP_KEY[name] || name.replace(/[^A-Za-z0-9]/g, '');
+        return `<img class="ic champion" src="${DD}/${DD_VER}/img/champion/${key}.png" alt="${name}" width="${size}" height="${size}">`;
+      }
+      if (kind === 'item' && ITEM_KEY[name]) {
+        return `<img class="ic item" src="${DD}/${DD_VER}/img/item/${ITEM_KEY[name]}.png" alt="${name}" width="${size}" height="${size}">`;
+      }
+      if (kind === 'spell' && SPELL_KEY[name]) {
+        return `<img class="ic spell" src="${DD}/${DD_VER}/img/spell/${SPELL_KEY[name]}.png" alt="${name}" width="${size}" height="${size}">`;
+      }
+      return '';
+    }
+
+    const STORIES = {
+      locked: {
+        state: { ...createDemoDraftState(), liveActive: true },
+        analysis: {
+          role: 'adc',
+          myChampion: 'Lucian',
+          activeChampion: 'Lucian',
+          enemyLaner: 'Smolder',
+          selectedSummary: {
+            champion: 'Lucian',
+            overallScore: 4.3,
+            predictedWinRate: 55.2,
+            laningScore: 4.6,
+            masteryPoints: 124000,
+            masteryLevel: 7,
+            personalWr: 64.3,
+            personalGames: 14,
+            synergyAvg: 3.6,
+            counterAvg: 3.3,
+            adRatioPct: 60.0,
+            earlyStrength: 3.9,
+          },
+          matchupMatrix: [
+            { role: 'top', ally: { champion: 'Yorick', isMe: false, locked: true, blind: false, score: 3.1, tag: 'Split pressure' }, enemy: { champion: 'Aatrox', isLaneOpp: false, locked: true, blind: false, score: 2.3, tag: 'Sustain' } },
+            { role: 'jungle', ally: { champion: 'Viego', isMe: false, locked: true, blind: false, score: 3.4, tag: 'CC setup' }, enemy: { champion: 'Amumu', isLaneOpp: false, locked: true, blind: false, score: 2.1, tag: 'Pick CC' } },
+            { role: 'mid', ally: { champion: 'Yone', isMe: false, locked: true, blind: false, score: 3.5, tag: 'Mixed dmg' }, enemy: { champion: 'Malzahar', isLaneOpp: false, locked: true, blind: false, score: 2.2, tag: 'Pick CC' } },
+            { role: 'adc', ally: { champion: 'Lucian', isMe: true, locked: true, blind: false, score: null, tag: 'Your pick' }, enemy: { champion: 'Smolder', isLaneOpp: true, locked: true, blind: false, score: 4.2, tag: '56.4% OP.GG' } },
+            { role: 'support', ally: { champion: 'Nami', isMe: false, locked: true, blind: false, score: 4.5, tag: 'Signature duo' }, enemy: { champion: 'Soraka', isLaneOpp: false, locked: true, blind: false, score: 3.1, tag: 'Punish early' } },
+          ],
+          teamProfile: { ad: 3, ap: 2, tanks: 0, hardCc: 2, adRatioPct: 60.0, warnings: [] },
+          enemyThreats: [
+            { kind: 'healing', label: 'Heavy Sustain / Healing', severity: 'high', champions: ['Aatrox', 'Soraka'] },
+            { kind: 'tanks', label: 'Armor-Stacking Frontline', severity: 'medium', champions: ['Amumu'] },
+            { kind: 'cc', label: 'Pick & Hard CC Threat', severity: 'high', champions: ['Amumu', 'Malzahar'] },
+          ],
+          situationalPivots: [
+            { priority: 'high', category: 'Anti-Heal + Armor Pen (1 Slot)', item: "Executioner's Calling (800g) → Mortal Reminder (3rd)", reason: 'Solves Aatrox/Soraka healing and Amumu armor in one Last Whisper slot.' },
+            { priority: 'high', category: 'CC Survival', item: 'Cleanse or QSS (1300g) → Mercurial Scimitar', reason: 'Malzahar R + Amumu R can end fights instantly if you dash forward blindly.' },
+          ],
+          recommendations: [
+            { champion: 'Lucian', predictedWinRate: 55.2, games: 14, winRate: 64, masteryPoints: 124000, factors: [{ label: 'Comfort / Mastery', delta: 2.4 }, { label: 'vs Smolder (OP.GG)', delta: 2.1 }, { label: 'Comp & Lane Synergy', delta: 1.6 }] },
+            { champion: "Kai'Sa", predictedWinRate: 53.1, games: 9, winRate: 56, masteryPoints: 95000, factors: [{ label: 'Comfort / Mastery', delta: 1.4 }, { label: 'vs Smolder (OP.GG)', delta: 1.2 }, { label: 'Fixes AD/AP Balance', delta: 0.9 }] },
+            { champion: 'Jinx', predictedWinRate: 51.4, games: 6, winRate: 50, masteryPoints: 48000, factors: [{ label: 'Comp & Lane Synergy', delta: 1.3 }, { label: 'vs Smolder (OP.GG)', delta: 0.4 }] },
+            { champion: 'Caitlyn', predictedWinRate: 49.8, games: 4, winRate: 50, masteryPoints: 32000, factors: [{ label: 'Comfort / Mastery', delta: 0.3 }, { label: 'vs Smolder (OP.GG)', delta: -0.5 }] },
+          ],
+          opgg: {
+            source: 'OP.GG',
+            runes: { primaryTree: 'Precision', secondaryTree: 'Inspiration', keystone: 'Press the Attack', primary: ['Presence of Mind', 'Legend: Bloodline', 'Cut Down'], secondary: ['Magical Footwear', 'Biscuit Delivery'] },
+            summonerSpells: ['Flash', 'Cleanse'],
+            summonerSpellIds: [4, 1],
+            coreBuilds: [
+              { items: ['Essence Reaver', 'Navori Flickerblade', 'Mortal Reminder'] },
+              { items: ['Collector', 'Navori Flickerblade', 'Infinity Edge'] },
+            ],
+            skillOrder: 'Q > E > W',
+          },
+          gamePlan: {
+            early: 'Lucian + Nami spikes hard Lv 2–6 vs Smolder/Soraka — contest push, take short E-AA-Q-AA trades, and drop a 2:55 river ward for Amumu.',
+            mid: 'Rotate mid after first bot tower (~14m), swap to Farsight, and force Dragon fights before Smolder hits 225 stacks.',
+            winCondition: "Key item pivot: Executioner's (800g) → Mortal Reminder 3rd + QSS for Malzahar R.",
+            focusReminders: ['Survive early game: <= 1 death before 10m', 'Buy control wards: >= 1 before 15m'],
+          },
+        },
+      },
+      mid: {
+        state: {
+          role: 'adc',
+          myChampion: "Kai'Sa",
+          enemyLaner: '',
+          liveActive: true,
+          allySlots: [
+            { role: 'top', champion: '', locked: false },
+            { role: 'jungle', champion: '', locked: false },
+            { role: 'mid', champion: 'Yone', locked: true },
+            { role: 'adc', champion: "Kai'Sa", locked: true },
+            { role: 'support', champion: 'Morgana', locked: true },
+          ],
+          enemySlots: [
+            { role: 'top', champion: '', locked: false },
+            { role: 'jungle', champion: '', locked: false },
+            { role: 'mid', champion: 'Jayce', locked: true },
+            { role: 'adc', champion: '', locked: false },
+            { role: 'support', champion: 'Lux', locked: true },
+          ],
+          myBans: ['Caitlyn', 'Draven', 'Blitzcrank'],
+          enemyBans: ['Zed', 'Yasuo', 'Darius'],
+        },
+        analysis: {
+          role: 'adc',
+          myChampion: "Kai'Sa",
+          activeChampion: "Kai'Sa",
+          enemyLaner: null,
+          selectedSummary: {
+            champion: "Kai'Sa",
+            overallScore: 3.4,
+            predictedWinRate: 51.8,
+            laningScore: 3.6,
+            masteryPoints: 26000,
+            masteryLevel: 6,
+            personalWr: 50.2,
+            personalGames: 8,
+            synergyAvg: 2.6,
+            counterAvg: 3.1,
+            adRatioPct: 50.0,
+            earlyStrength: 2.9,
+          },
+          matchupMatrix: [
+            { role: 'top', ally: { champion: null, isMe: false, locked: false, blind: true, score: 2.5, tag: 'Blind avg' }, enemy: { champion: null, isLaneOpp: false, locked: false, blind: true, score: 3.1, tag: 'Blind avg' } },
+            { role: 'jungle', ally: { champion: null, isMe: false, locked: false, blind: true, score: 2.5, tag: 'Blind avg' }, enemy: { champion: null, isLaneOpp: false, locked: false, blind: true, score: 3.1, tag: 'Blind avg' } },
+            { role: 'mid', ally: { champion: 'Yone', isMe: false, locked: true, blind: false, score: 3.2, tag: 'CC setup' }, enemy: { champion: 'Jayce', isLaneOpp: false, locked: true, blind: false, score: 3.4, tag: 'Skill matchup' } },
+            { role: 'adc', ally: { champion: "Kai'Sa", isMe: true, locked: true, blind: false, score: null, tag: 'Your pick' }, enemy: { champion: null, isLaneOpp: true, locked: false, blind: true, score: 3.1, tag: 'Safe blind' } },
+            { role: 'support', ally: { champion: 'Morgana', isMe: false, locked: true, blind: false, score: 2.1, tag: 'Balanced' }, enemy: { champion: 'Lux', isLaneOpp: false, locked: true, blind: false, score: 3.8, tag: 'Dodge snare' } },
+          ],
+          teamProfile: { ad: 2, ap: 2, tanks: 0, hardCc: 2, adRatioPct: 50.0, warnings: [] },
+          enemyThreats: [{ kind: 'shields', label: 'Heavy Poke / Snare', severity: 'medium', champions: ['Lux', 'Jayce'] }],
+          situationalPivots: [{ priority: 'medium', category: 'Poke Survival', item: 'Doran\'s Shield / Early Boots (300g)', reason: 'Speed helps dodge Lux Q + Jayce EQ poke in lane.' }],
+          recommendations: [
+            { champion: "Kai'Sa", predictedWinRate: 51.8, games: 8, winRate: 50, masteryPoints: 26000, factors: [{ label: 'Safe Blind Pick', delta: 1.1 }, { label: 'Comfort / Mastery', delta: 0.7 }] },
+            { champion: 'Lucian', predictedWinRate: 51.2, games: 14, winRate: 64, masteryPoints: 124000, factors: [{ label: 'Comfort / Mastery', delta: 2.4 }, { label: 'Counter-Prone Blind', delta: -0.4 }] },
+          ],
+          opgg: {
+            source: 'OP.GG',
+            runes: { primaryTree: 'Precision', secondaryTree: 'Inspiration', keystone: 'Lethal Tempo', primary: ['Presence of Mind', 'Legend: Bloodline', 'Coup de Grace'], secondary: ['Magical Footwear', 'Biscuit Delivery'] },
+            summonerSpells: ['Flash', 'Barrier'],
+            summonerSpellIds: [4, 21],
+            coreBuilds: [{ items: ['Kraken Slayer', "Guinsoo's Rageblade", "Nashor's Tooth"] }],
+            skillOrder: 'Q > E > W',
+          },
+          gamePlan: {
+            early: 'Morgana Black Shield neutralizes Lux Q — farm safely toward Q evolve and punish Lux when Q is on cooldown.',
+            mid: 'Look for isolated picks with Yone R follow-up using Kai\'Sa R.',
+            winCondition: 'Hit Q + E evolves cleanly around 18m without giving Jayce/Lux free plates.',
+            focusReminders: ['Survive early game: <= 1 death before 10m'],
+          },
+        },
+      },
+    };
+
+    const stage = document.getElementById('sb-stage');
+    let currentKey = 'locked';
+    let leftTab = 'builds';
+    let focusMode = true;
+
+    function mount() {
+      const s = STORIES[currentKey];
+      renderDraftBoard(stage, {
+        state: s.state,
+        analysis: s.analysis,
+        focusMode,
+        activeLeftTab: leftTab,
+        flashKey: 'F',
+        iconFn,
+        callbacks: {
+          onToggleFocus() { focusMode = !focusMode; mount(); },
+          onLeftTabChange(t) { leftTab = t; mount(); },
+          onPickRecommendation(c) {
+            s.state.myChampion = c;
+            s.analysis.activeChampion = c;
+            s.analysis.selectedSummary.champion = c;
+            mount();
+          },
+          onSlotSelect(kind, idx, ch) {
+            if (kind === 'ally') s.state.allySlots[idx].champion = ch;
+            if (kind === 'enemy') s.state.enemySlots[idx].champion = ch;
+            mount();
+          },
+        },
+      });
+    }
+
+    document.querySelectorAll('[data-story]').forEach((b) => {
+      b.onclick = () => {
+        currentKey = b.dataset.story;
+        document.querySelectorAll('[data-story]').forEach((x) => x.classList.toggle('active', x === b));
+        mount();
+      };
+    });
+
+    mount();
+  </script>
+</body>
+</html>

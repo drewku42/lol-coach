@@ -263,6 +263,8 @@ pub struct ChampSelectSession {
     pub my_team: Vec<ChampSelectSlot>,
     pub their_team: Vec<ChampSelectSlot>,
     pub bans: Vec<i64>,
+    pub my_team_bans: Vec<i64>,
+    pub their_team_bans: Vec<i64>,
 }
 
 fn norm_lcu_position(pos: &str) -> String {
@@ -320,16 +322,20 @@ pub async fn get_champ_select_session() -> Result<Option<ChampSelectSession>, St
         .map(|s| if s.champion_id > 0 { s.champion_id } else { s.champion_intent_id })
         .unwrap_or(0);
 
-    let mut bans = Vec::new();
-    for key in ["myTeamBans", "theirTeamBans"] {
-        if let Some(arr) = raw["bans"][key].as_array() {
-            for b in arr {
-                if let Some(id) = b.as_i64().filter(|&x| x > 0) {
-                    bans.push(id);
-                }
-            }
-        }
-    }
+    let parse_bans = |key: &str| -> Vec<i64> {
+        raw["bans"][key]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|b| b.as_i64().filter(|&x| x > 0))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let my_team_bans = parse_bans("myTeamBans");
+    let their_team_bans = parse_bans("theirTeamBans");
+    let mut bans = my_team_bans.clone();
+    bans.extend_from_slice(&their_team_bans);
 
     Ok(Some(ChampSelectSession {
         active: true,
@@ -339,6 +345,8 @@ pub async fn get_champ_select_session() -> Result<Option<ChampSelectSession>, St
         my_team,
         their_team,
         bans,
+        my_team_bans,
+        their_team_bans,
     }))
 }
 

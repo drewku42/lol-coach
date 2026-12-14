@@ -216,6 +216,17 @@ pub fn fits_role(name: &str, role: &str) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftSlot {
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub champion: Option<String>,
+    #[serde(default)]
+    pub locked: bool,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DraftInput {
@@ -228,6 +239,10 @@ pub struct DraftInput {
     pub enemies: Vec<String>,
     #[serde(default)]
     pub bans: Vec<String>,
+    #[serde(default)]
+    pub ally_slots: Vec<DraftSlot>,
+    #[serde(default)]
+    pub enemy_slots: Vec<DraftSlot>,
 }
 
 /// Optional live OP.GG pairwise matchup data fetched in parallel for top candidate picks.
@@ -907,15 +922,374 @@ pub fn analyze_draft(
         w
     };
 
+    // 6. 5v5 Synergy & Counter Matrix + Selected Pick Summary Card
+    let active_champ: Option<String> = my_champ
+        .map(String::from)
+        .or_else(|| {
+            recommendations
+                .first()
+                .and_then(|(_, v)| v["champion"].as_str().map(String::from))
+        });
+
+    let active_norm = active_champ.as_deref().map(norm_champ).unwrap_or_default();
+    let active_traits = active_champ.as_deref().map(traits_of);
+
+    let standard_roles = ["top", "jungle", "mid", "adc", "support"];
+
+    let normalize_slots = |provided: &[DraftSlot], fallback_list: &[String], anchor_champ: Option<&str>| -> Vec<(String, Option<String>, bool)> {
+        if !provided.is_empty() {
+            let mut by_role: HashMap<String, (Option<String>, bool)> = HashMap::new();
+            let mut unassigned: Vec<(Option<String>, bool)> = Vec::new();
+            for s in provided {
+                let r = s.role.trim().to_lowercase();
+                let ch = s.champion.as_deref().map(str::trim).filter(|x| !x.is_empty()).map(String::from);
+                if standard_roles.contains(&r.as_str()) {
+                    by_role.insert(r, (ch, s.locked));
+                } else if ch.is_some() {
+                    unassigned.push((ch, s.locked));
+                }
+            }
+            let mut out = Vec::with_capacity(5);
+            for &r in &standard_roles {
+                if let Some((ch, locked)) = by_role.remove(r) {
+                    out.push((r.to_string(), ch, locked));
+                } else if let Some((ch, locked)) = unassigned.pop() {
+                    out.push((r.to_string(), ch, locked));
+                } else {
+                    out.push((r.to_string(), None, false));
+                }
+            }
+            return out;
+        }
+
+        // Fallback: place anchor_champ in `role`, then fit remaining names into matching roles
+        let mut assigned: HashMap<&str, Option<String>> = standard_roles.iter().map(|&r| (r, None)).collect();
+        let mut used: HashSet<String> = HashSet::new();
+        if let Some(ac) = anchor_champ {
+            if let Some(slot) = assigned.get_mut(role.as_str()) {
+                *slot = Some(ac.to_string());
+                used.insert(norm_champ(ac));
+            }
+        }
+        let mut leftover: Vec<String> = Vec::new();
+        for name in fallback_list {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let nk = norm_champ(trimmed);
+            if !used.insert(nk) {
+                continue;
+            }
+            if let Some(&fit_r) = standard_roles
+                .iter()
+                .find(|&&r| assigned[r].is_none() && fits_role(trimmed, r))
+            {
+                assigned.insert(fit_r, Some(trimmed.to_string()));
+            } else {
+                leftover.push(trimmed.to_string());
+            }
+        }
+        for name in leftover {
+            if let Some(&empty_r) = standard_roles.iter().find(|&&r| assigned[r].is_none()) {
+                assigned.insert(empty_r, Some(name));
+            }
+        }
+        standard_roles
+            .iter()
+            .map(|&r| {
+                let ch = assigned.remove(r).flatten();
+                let locked = ch.is_some();
+                (r.to_string(), ch, locked)
+            })
+            .collect()
+    };
+
+    let ally_lineup = normalize_slots(&input.ally_slots, &input.allies, active_champ.as_deref());
+    let enemy_lineup = normalize_slots(&input.enemy_slots, &input.enemies, enemy_lane);
+
+    let score_ally_synergy = |ally_name: Option<&str>, ally_role: &str| -> (f64, String, bool) {
+        let Some(ally) = ally_name else {
+            return (2.5, "Blind avg".to_string(), true);
+        };
+        let Some(ref mt) = active_traits else {
+            return (2.5, "Baseline".to_string(), false);
+        };
+        let at = traits_of(ally);
+        let mut s = 2.6_f64;
+        let mut tag = "Balanced".to_string();
+
+        if role == "adc" && ally_role == "support" {
+            if active_norm == "lucian" && (norm_champ(ally) == "nami" || norm_champ(ally) == "milio" || at.enchanter) {
+                s += 1.7;
+                tag = "Signature duo".to_string();
+            } else if matches!(active_norm.as_str(), "kaisa" | "samira" | "draven" | "tristana" | "lucian") && at.engage_supp {
+                s += 1.4;
+                tag = "All-in duo".to_string();
+            } else if matches!(active_norm.as_str(), "jinx" | "kogmaw" | "twitch" | "vayne" | "smolder") && at.enchanter {
+                s += 1.4;
+                tag = "Peel duo".to_string();
+            } else if mt.early_bully && at.early_bully {
+                s += 0.9;
+                tag = "Lane bully".to_string();
+            } else if mt.scaler && at.scaler {
+                s -= 0.5;
+                tag = "Slow lane".to_string();
+            }
+        } else {
+            if at.tank && matches!(mt.archetype, BuildArchetype::CritAdc | BuildArchetype::OnHitAdc | BuildArchetype::ApCarry) {
+                s += 0.9;
+                tag = "Frontline".to_string();
+            }
+            if at.hard_cc && !mt.tank {
+                s += 0.6;
+                if tag == "Balanced" {
+                    tag = "CC setup".to_string();
+                }
+            }
+            if at.enchanter && matches!(mt.archetype, BuildArchetype::CritAdc | BuildArchetype::OnHitAdc) {
+                s += 0.7;
+                if tag == "Balanced" {
+                    tag = "Peel buff".to_string();
+                }
+            }
+            match (mt.dmg, at.dmg) {
+                (DamageType::Ad, DamageType::Ap) | (DamageType::Ap, DamageType::Ad) => {
+                    s += 0.5;
+                    if tag == "Balanced" {
+                        tag = "Mixed dmg".to_string();
+                    }
+                }
+                (DamageType::Ad, DamageType::Ad) if ally_ad >= 4 && ally_ap == 0 => {
+                    s -= 0.7;
+                    tag = "Full AD risk".to_string();
+                }
+                (DamageType::Ap, DamageType::Ap) if ally_ap >= 4 && ally_ad == 0 => {
+                    s -= 0.8;
+                    tag = "Full AP risk".to_string();
+                }
+                _ => {}
+            }
+            if mt.early_bully && at.early_bully {
+                s += 0.4;
+                if tag == "Balanced" {
+                    tag = "Early tempo".to_string();
+                }
+            }
+        }
+        (round_dec(s.clamp(0.8, 4.9), 1), tag, false)
+    };
+
+    let opgg_h2h_wr: Option<f64> = opgg_data
+        .and_then(|v| v["headToHead"]["winRate"].as_f64())
+        .or_else(|| candidate_signals.get(&active_norm).and_then(|s| s.head_to_head_wr));
+
+    let score_enemy_counter = |enemy_name: Option<&str>, enemy_role: &str| -> (f64, String, bool) {
+        let Some(enemy) = enemy_name else {
+            let blind_s = if active_traits.as_ref().map(|t| t.blind_safe).unwrap_or(false) {
+                3.1
+            } else {
+                2.3
+            };
+            return (blind_s, "Blind avg".to_string(), true);
+        };
+        let is_lane_opp = enemy_role == role;
+        if is_lane_opp {
+            if let Some(wr) = opgg_h2h_wr {
+                let s = round_dec((2.6 + (wr - 50.0) * 0.25).clamp(0.7, 4.9), 1);
+                return (s, format!("{wr:.1}% OP.GG"), false);
+            }
+        }
+        let Some(ref mt) = active_traits else {
+            return (2.5, "Even".to_string(), false);
+        };
+        let et = traits_of(enemy);
+        let mut s = 2.6_f64;
+        let mut tag = "Skill matchup".to_string();
+
+        if matches!(mt.archetype, BuildArchetype::OnHitAdc) && et.tank {
+            s += 1.2;
+            tag = "Tank shred".to_string();
+        } else if matches!(mt.archetype, BuildArchetype::CritAdc | BuildArchetype::LethalityAd) && et.tank {
+            s -= 0.5;
+            tag = "Armor stack".to_string();
+        }
+        if mt.early_bully && et.scaler {
+            s += 0.9;
+            tag = "Punish early".to_string();
+        } else if mt.scaler && et.early_bully {
+            s -= 0.7;
+            tag = "Early threat".to_string();
+        }
+        if et.dive && matches!(mt.archetype, BuildArchetype::CritAdc | BuildArchetype::OnHitAdc | BuildArchetype::ApCarry | BuildArchetype::Enchanter) {
+            s -= 0.8;
+            tag = "Dive risk".to_string();
+        }
+        if et.hard_cc && matches!(mt.archetype, BuildArchetype::CritAdc | BuildArchetype::OnHitAdc) {
+            s -= 0.4;
+            if tag == "Skill matchup" {
+                tag = "Pick CC".to_string();
+            }
+        }
+        if (mt.hard_cc || mt.engage_supp) && (et.dive || et.scaler) {
+            s += 0.7;
+            if tag == "Skill matchup" {
+                tag = "Lockdown".to_string();
+            }
+        }
+        if et.healing && !mt.healing {
+            s -= 0.3;
+            if tag == "Skill matchup" {
+                tag = "Sustain".to_string();
+            }
+        }
+        (round_dec(s.clamp(0.7, 4.9), 1), tag, false)
+    };
+
+    let mut matrix_rows = Vec::with_capacity(5);
+    let mut syn_scores: Vec<f64> = Vec::new();
+    let mut ctr_scores: Vec<f64> = Vec::new();
+    let mut lane_counter_score = 2.6_f64;
+
+    for i in 0..5 {
+        let r = standard_roles[i];
+        let (_, ref ally_ch, ally_locked) = ally_lineup[i];
+        let (_, ref enemy_ch, enemy_locked) = enemy_lineup[i];
+        let is_me = r == role;
+        let is_lane_opp = r == role;
+
+        let ally_cell = if is_me {
+            json!({
+                "champion": active_champ,
+                "isMe": true,
+                "locked": ally_locked,
+                "blind": active_champ.is_none(),
+                "score": Value::Null,
+                "tag": "Your pick",
+            })
+        } else {
+            let (sc, tag, blind) = score_ally_synergy(ally_ch.as_deref(), r);
+            syn_scores.push(sc);
+            json!({
+                "champion": ally_ch,
+                "isMe": false,
+                "locked": ally_locked,
+                "blind": blind,
+                "score": sc,
+                "tag": tag,
+            })
+        };
+
+        let (c_sc, c_tag, c_blind) = score_enemy_counter(enemy_ch.as_deref(), r);
+        ctr_scores.push(c_sc);
+        if is_lane_opp {
+            lane_counter_score = c_sc;
+        }
+        let enemy_cell = json!({
+            "champion": enemy_ch,
+            "isLaneOpp": is_lane_opp,
+            "locked": enemy_locked,
+            "blind": c_blind,
+            "score": c_sc,
+            "tag": c_tag,
+        });
+
+        matrix_rows.push(json!({
+            "role": r,
+            "ally": ally_cell,
+            "enemy": enemy_cell,
+        }));
+    }
+
+    let syn_avg = if syn_scores.is_empty() {
+        2.5
+    } else {
+        round_dec(syn_scores.iter().sum::<f64>() / syn_scores.len() as f64, 1)
+    };
+    let ctr_avg = if ctr_scores.is_empty() {
+        2.5
+    } else {
+        round_dec(ctr_scores.iter().sum::<f64>() / ctr_scores.len() as f64, 1)
+    };
+
+    // Derive selected champion summary metrics
+    let active_rec = recommendations
+        .iter()
+        .find(|(_, v)| v["champion"].as_str().map(norm_champ).as_deref() == Some(active_norm.as_str()));
+    let active_pred_wr = active_rec
+        .and_then(|(wr, _)| Some(*wr))
+        .unwrap_or_else(|| round_dec((46.0 + (syn_avg + ctr_avg) * 1.1).clamp(44.0, 58.0), 1));
+    let overall_score = round_dec(((active_pred_wr - 43.0) / 14.0 * 4.0 + 0.7).clamp(0.8, 4.9), 1);
+
+    let mut laning_score = lane_counter_score;
+    if let Some(ref mt) = active_traits {
+        if mt.early_bully {
+            laning_score += 0.5;
+        }
+        if mt.scaler && !mt.early_bully {
+            laning_score -= 0.3;
+        }
+    }
+    if role == "adc" {
+        if let Some(sup_syn) = matrix_rows[4]["ally"]["score"].as_f64() {
+            laning_score = (laning_score * 0.65) + (sup_syn * 0.35);
+        }
+    }
+    let laning_score = round_dec(laning_score.clamp(0.8, 4.9), 1);
+
+    let (personal_games, personal_wins) = records
+        .iter()
+        .filter(|g| !g.remake && norm_champ(&g.champion) == active_norm)
+        .fold((0usize, 0usize), |(g_cnt, w_cnt), g| {
+            (g_cnt + 1, w_cnt + if g.win { 1 } else { 0 })
+        });
+    let personal_wr = if personal_games > 0 {
+        Some(round_dec(100.0 * personal_wins as f64 / personal_games as f64, 1))
+    } else {
+        None
+    };
+    let active_mast = mastery_map.get(&active_norm).copied();
+    let total_dmg_slots = (ally_ad + ally_ap).max(1) as f64;
+    let ad_ratio_pct = round_dec(100.0 * ally_ad as f64 / total_dmg_slots, 1);
+
+    let ally_early_cnt = ally_lineup
+        .iter()
+        .filter_map(|(_, ch, _)| ch.as_deref())
+        .filter(|c| traits_of(c).early_bully)
+        .count() as f64;
+    let enemy_early_cnt = enemy_lineup
+        .iter()
+        .filter_map(|(_, ch, _)| ch.as_deref())
+        .filter(|c| traits_of(c).early_bully)
+        .count() as f64;
+    let early_strength = round_dec((2.6 + (ally_early_cnt - enemy_early_cnt) * 0.65).clamp(0.8, 4.9), 1);
+
     json!({
         "role": role,
         "myChampion": my_champ,
+        "activeChampion": active_champ,
         "enemyLaner": enemy_lane,
+        "selectedSummary": {
+            "champion": active_champ,
+            "overallScore": overall_score,
+            "predictedWinRate": active_pred_wr,
+            "laningScore": laning_score,
+            "masteryPoints": active_mast.map(|m| m.points),
+            "masteryLevel": active_mast.map(|m| m.level),
+            "personalWr": personal_wr,
+            "personalGames": personal_games,
+            "synergyAvg": syn_avg,
+            "counterAvg": ctr_avg,
+            "adRatioPct": ad_ratio_pct,
+            "earlyStrength": early_strength,
+        },
+        "matchupMatrix": matrix_rows,
         "teamProfile": {
             "ad": ally_ad,
             "ap": ally_ap,
             "tanks": ally_tanks,
             "hardCc": ally_cc,
+            "adRatioPct": ad_ratio_pct,
             "warnings": comp_warnings,
         },
         "enemyThreats": threats,
@@ -978,6 +1352,8 @@ mod tests {
             allies: vec!["Garen".into(), "Viego".into(), "Zed".into(), "Lucian".into(), "Nami".into()],
             enemies: vec!["Aatrox".into(), "Amumu".into(), "Malzahar".into(), "Smolder".into(), "Soraka".into()],
             bans: vec!["Caitlyn".into()],
+            ally_slots: vec![],
+            enemy_slots: vec![],
         };
         let recs = vec![sample_game("Lucian", "adc", true, 900.0)];
         let res = analyze_draft(&input, &recs, &[], None, &HashMap::new(), &[]);
@@ -986,6 +1362,14 @@ mod tests {
         assert!(cats.iter().any(|c| c.contains("Anti-Heal + Armor Pen")));
         assert!(!cats.contains(&"Anti-Tank"));
         assert!(cats.contains(&"CC Survival"));
+
+        // Verify 5v5 matrix & summary are generated cleanly
+        let matrix = res["matchupMatrix"].as_array().unwrap();
+        assert_eq!(matrix.len(), 5);
+        assert_eq!(matrix[3]["ally"]["isMe"], true);
+        assert!(matrix[3]["ally"]["score"].is_null());
+        assert!(matrix[4]["ally"]["score"].as_f64().unwrap() >= 4.0); // Lucian + Nami signature duo
+        assert!(res["selectedSummary"]["synergyAvg"].as_f64().unwrap() > 2.5);
     }
 
     #[test]
@@ -997,6 +1381,8 @@ mod tests {
             allies: vec!["Garen".into(), "Viego".into(), "Zed".into(), "Nautilus".into()],
             enemies: vec!["Ornn".into(), "Amumu".into(), "Smolder".into()],
             bans: vec!["Lucian".into()],
+            ally_slots: vec![],
+            enemy_slots: vec![],
         };
         let masteries = vec![
             ChampionMastery { champion_id: 145, champion: "Kai'Sa".into(), level: 7, points: 95_000 },
@@ -1018,5 +1404,7 @@ mod tests {
         assert!(list[0]["predictedWinRate"].as_f64().unwrap() > 54.0);
         let factors = list[0]["factors"].as_array().unwrap();
         assert!(factors.len() >= 3);
+        assert_eq!(res["selectedSummary"]["champion"], "Kai'Sa");
+        assert!(res["matchupMatrix"][3]["enemy"]["score"].as_f64().unwrap() >= 3.3);
     }
 }
