@@ -76,7 +76,7 @@ configured them with the setup script.
 Requires Claude Code and Node.js 18 or newer. No npm install needed.
 
 ```bash
-claude plugin marketplace add drewku42/lol-coach
+claude plugin marketplace add drewku42/tact
 ```
 
 ```bash

@@ -1,6 +1,6 @@
 'use strict';
 
-const REPO = 'drewku42/lol-coach';
+const REPO = 'drewku42/tact';
 const RELEASES_FALLBACK = `https://github.com/${REPO}/releases/latest`;
 
 // Interactive HUD preview matching Tact's 3 real live_client.rs mock scenarios.
