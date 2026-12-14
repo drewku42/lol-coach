@@ -7,25 +7,10 @@
   <link rel="stylesheet" href="overlay.css">
 </head>
 <body>
-  <div id="hud" class="hud-wrap locked">
-    <div id="bar" class="bar" data-tauri-drag-region>
-      <div class="bar-brand" data-tauri-drag-region>
-        <span class="mark">▲</span>
-        <span id="hud-mock" class="badge mock" hidden>PREVIEW</span>
-      </div>
-
-      <div id="hud-strip" class="strip">
-        <span class="muted small">Waiting for League match…</span>
-      </div>
-
-      <div class="bar-controls" id="bar-controls" hidden>
-        <span class="drag-hint" data-tauri-drag-region>Drag</span>
-        <button id="btn-lock" class="hud-btn" type="button" title="Lock click-through (Ctrl+Shift+O)">Lock</button>
-        <button id="btn-hide" class="hud-btn" type="button" title="Hide (Ctrl+Shift+H)">✕</button>
-      </div>
-    </div>
-
+  <div id="hud" class="hud-wrap locked layout-pill">
+    <div id="hud-main" class="hud-main"></div>
     <div id="sub-strip" class="sub-strip" hidden></div>
+    <div id="proto-toast" class="proto-toast" hidden></div>
   </div>
   <script type="module" src="overlay.js"></script>
 </body>

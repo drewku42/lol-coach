@@ -923,6 +923,12 @@ async function renderLive() {
   }
 
   const activeScenario = ov.mockScenario || 'ahead';
+  const activeLayout = (ov.layout || 'pill').toLowerCase();
+  const HUD_LAYOUTS = [
+    { id: 'pill', label: 'Pill Bar', desc: 'Frosted glass capsule' },
+    { id: 'ghost', label: 'Ghost Minimal', desc: 'Frameless floating text' },
+    { id: 'wings', label: 'Split Wings', desc: 'Left/right pods, open center' },
+  ];
 
   view.innerHTML = `<div class="container">
     <section class="card">
@@ -937,6 +943,12 @@ async function renderLive() {
         Renders a lightweight frosted HUD directly over League using Riot's official Live Client Data API (<code>127.0.0.1:2999</code>) — live CS/min, lane &amp; team item-gold diff, real-time <b>Next Buy</b> build pivots based on who is actually fed or stacking armor, active focus progress, and timing cues.
         <b>Set League's Video Mode to Borderless</b> so the overlay displays cleanly on a single monitor.
       </p>
+      <div class="small muted" style="margin-bottom:6px"><b>HUD Prototype Style</b> (swap live mid-game with <span class="kbd">Ctrl+Shift+P</span>):</div>
+      <div class="scenario-row" style="margin-bottom:12px">
+        ${HUD_LAYOUTS.map((ly) => `
+          <button type="button" class="${activeLayout === ly.id ? 'primary' : ''}" data-hud-layout="${ly.id}" title="${esc(ly.desc)}">${esc(ly.label)}</button>
+        `).join('')}
+      </div>
       <div class="small muted" style="margin-bottom:6px"><b>Preview Mock Scenarios:</b></div>
       <div class="scenario-row">
         ${MOCK_SCENARIOS.map((sc) => `
@@ -954,7 +966,7 @@ async function renderLive() {
         </label>
       </div>
       <div class="small muted">
-        Global in-game hotkeys: <span class="kbd">Ctrl+Shift+H</span> Show / Hide overlay · <span class="kbd">Ctrl+Shift+O</span> Unlock drag / Lock click-through
+        Global in-game hotkeys: <span class="kbd">Ctrl+Shift+H</span> Show / Hide · <span class="kbd">Ctrl+Shift+O</span> Unlock drag / Lock · <span class="kbd">Ctrl+Shift+P</span> Cycle prototype${ov.isDev ? ' · <span class="kbd">Ctrl+Shift+R</span> Dev hot-reload' : ''}
       </div>
     </section>
 
@@ -983,6 +995,14 @@ async function renderLive() {
     </section>
   </div>`;
 
+  view.querySelectorAll('[data-hud-layout]').forEach((btn) => {
+    btn.onclick = async () => {
+      const overlayLayout = btn.dataset.hudLayout;
+      await invoke('update_settings', { update: { overlayLayout } });
+      showToast(`HUD prototype switched to ${btn.textContent}`);
+      await renderLive();
+    };
+  });
   view.querySelectorAll('[data-mock-scenario]').forEach((btn) => {
     btn.onclick = async () => {
       const scenario = btn.dataset.mockScenario;

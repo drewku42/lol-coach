@@ -222,6 +222,54 @@ fn position_overlay_top_center(app: &AppHandle) {
     let _ = w.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
 }
 
+const OVERLAY_LAYOUTS: &[&str] = &["pill", "ghost", "wings"];
+
+fn next_overlay_layout(current: &str) -> &'static str {
+    let idx = OVERLAY_LAYOUTS
+        .iter()
+        .position(|&l| l.eq_ignore_ascii_case(current))
+        .unwrap_or(0);
+    OVERLAY_LAYOUTS[(idx + 1) % OVERLAY_LAYOUTS.len()]
+}
+
+fn cycle_overlay_layout_inner(app: &AppHandle, click_through: bool) -> String {
+    let cur = load_config().overlay_layout;
+    let next = next_overlay_layout(&cur).to_string();
+    let _ = save_settings(SettingsUpdate {
+        api_key: None,
+        clear_api_key: None,
+        riot_id: None,
+        platform: None,
+        anthropic_api_key: None,
+        clear_anthropic_key: None,
+        chat_mode: None,
+        minimize_to_tray: None,
+        auto_notify: None,
+        lcu_path: None,
+        flash_key: None,
+        overlay_enabled: None,
+        overlay_auto_show: None,
+        overlay_opacity: None,
+        overlay_layout: Some(next.clone()),
+    });
+    let cfg = load_config();
+    let visible = app
+        .get_webview_window("overlay")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let _ = app.emit(
+        "overlay-mode",
+        json!({
+            "visible": visible,
+            "clickThrough": click_through,
+            "opacity": cfg.overlay_opacity,
+            "layout": cfg.overlay_layout,
+            "switched": true,
+        }),
+    );
+    cfg.overlay_layout
+}
+
 fn apply_overlay_visibility(app: &AppHandle, visible: bool, click_through: bool) {
     if let Some(w) = app.get_webview_window("overlay") {
         let _ = w.set_ignore_cursor_events(click_through);
@@ -233,10 +281,15 @@ fn apply_overlay_visibility(app: &AppHandle, visible: bool, click_through: bool)
         } else {
             let _ = w.hide();
         }
-        let opacity = load_config().overlay_opacity;
+        let cfg = load_config();
         let _ = app.emit(
             "overlay-mode",
-            json!({ "visible": visible, "clickThrough": click_through, "opacity": opacity }),
+            json!({
+                "visible": visible,
+                "clickThrough": click_through,
+                "opacity": cfg.overlay_opacity,
+                "layout": cfg.overlay_layout,
+            }),
         );
     }
 }
@@ -254,6 +307,7 @@ async fn update_settings(
     state: State<'_, AppState>,
     update: SettingsUpdate,
 ) -> Result<SafeSettingsView, String> {
+    let layout_changed = update.overlay_layout.is_some();
     let saved = save_settings(update)?;
     let visible = app
         .get_webview_window("overlay")
@@ -262,7 +316,13 @@ async fn update_settings(
     let click_through = *state.overlay_click_through.lock().await;
     let _ = app.emit(
         "overlay-mode",
-        json!({ "visible": visible, "clickThrough": click_through, "opacity": saved.overlay_opacity }),
+        json!({
+            "visible": visible,
+            "clickThrough": click_through,
+            "opacity": saved.overlay_opacity,
+            "layout": saved.overlay_layout,
+            "switched": layout_changed,
+        }),
     );
     Ok(saved)
 }
@@ -690,10 +750,13 @@ async fn get_overlay_state(app: AppHandle, state: State<'_, AppState>) -> Result
     } else {
         state.latest_hud.lock().await.clone()
     };
+    let cfg = load_config();
     Ok(json!({
         "visible": visible,
         "clickThrough": click_through,
-        "opacity": load_config().overlay_opacity,
+        "opacity": cfg.overlay_opacity,
+        "layout": cfg.overlay_layout,
+        "isDev": cfg!(debug_assertions),
         "isMock": is_mock,
         "mockScenario": scenario,
         "hud": hud,
@@ -756,6 +819,16 @@ async fn toggle_overlay_click_through(
 async fn reset_overlay_position(app: AppHandle) -> Result<Value, String> {
     position_overlay_top_center(&app);
     Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+async fn cycle_overlay_layout(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let click_through = *state.overlay_click_through.lock().await;
+    let layout = cycle_overlay_layout_inner(&app, click_through);
+    Ok(json!({ "layout": layout }))
 }
 
 #[tauri::command]
@@ -1025,6 +1098,31 @@ fn spawn_background_watchers(
     });
 }
 
+#[cfg(debug_assertions)]
+fn spawn_dev_ui_reloader(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let ui_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ui");
+        let watched = ["overlay.html", "overlay.css", "overlay.js", "prototypes.js"];
+        let snapshot = || -> Vec<Option<std::time::SystemTime>> {
+            watched
+                .iter()
+                .map(|f| std::fs::metadata(ui_dir.join(f)).and_then(|m| m.modified()).ok())
+                .collect()
+        };
+        let mut last = snapshot();
+        loop {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            let cur = snapshot();
+            if cur != last {
+                last = cur;
+                if let Some(w) = app.get_webview_window("overlay") {
+                    let _ = w.eval("window.location.reload()");
+                }
+            }
+        }
+    });
+}
+
 fn register_overlay_shortcuts(app: &AppHandle, overlay_ct: Arc<Mutex<bool>>) {
     let app_h = app.clone();
     let ct_h = overlay_ct.clone();
@@ -1039,7 +1137,7 @@ fn register_overlay_shortcuts(app: &AppHandle, overlay_ct: Arc<Mutex<bool>>) {
     });
 
     let app_o = app.clone();
-    let ct_o = overlay_ct;
+    let ct_o = overlay_ct.clone();
     let _ = app.global_shortcut().on_shortcut("CmdOrControl+Shift+O", move |_app, _sc, ev| {
         if ev.state == ShortcutState::Pressed {
             if let Ok(mut guard) = ct_o.try_lock() {
@@ -1054,6 +1152,29 @@ fn register_overlay_shortcuts(app: &AppHandle, overlay_ct: Arc<Mutex<bool>>) {
             }
         }
     });
+
+    // Cycle live HUD prototypes mid-game: Pill Bar -> Ghost Minimal -> Split Wings
+    let app_p = app.clone();
+    let ct_p = overlay_ct;
+    let _ = app.global_shortcut().on_shortcut("CmdOrControl+Shift+P", move |_app, _sc, ev| {
+        if ev.state == ShortcutState::Pressed {
+            let ct = ct_p.try_lock().map(|g| *g).unwrap_or(true);
+            let _ = cycle_overlay_layout_inner(&app_p, ct);
+        }
+    });
+
+    // Dev-only instant overlay UI reload without restarting Tact or recompiling Rust
+    #[cfg(debug_assertions)]
+    {
+        let app_r = app.clone();
+        let _ = app.global_shortcut().on_shortcut("CmdOrControl+Shift+R", move |_app, _sc, ev| {
+            if ev.state == ShortcutState::Pressed {
+                if let Some(w) = app_r.get_webview_window("overlay") {
+                    let _ = w.eval("window.location.reload()");
+                }
+            }
+        });
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1134,6 +1255,8 @@ pub fn run() {
 
             position_overlay_top_center(app.handle());
             register_overlay_shortcuts(app.handle(), watcher_ct.clone());
+            #[cfg(debug_assertions)]
+            spawn_dev_ui_reloader(app.handle().clone());
             spawn_background_watchers(
                 app.handle().clone(),
                 watcher_riot,
@@ -1172,6 +1295,7 @@ pub fn run() {
             set_overlay_visible,
             toggle_overlay_click_through,
             reset_overlay_position,
+            cycle_overlay_layout,
             check_for_update,
             install_update,
             get_live_game,

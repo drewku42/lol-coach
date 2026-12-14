@@ -17,7 +17,7 @@
       display: flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 14px;
+      gap: 12px;
       padding: 12px 16px;
       margin-bottom: 20px;
       background: #131822;
@@ -26,9 +26,33 @@
     }
     .toolbar h1 { font-size: 15px; margin: 0; color: #d8ae56; letter-spacing: 0.02em; }
     .toolbar label { display: inline-flex; align-items: center; gap: 7px; color: #9aa7bd; font-size: 12px; }
-    .toolbar input[type="range"] { width: 110px; accent-color: #d8ae56; }
+    .toolbar input[type="range"] { width: 100px; accent-color: #d8ae56; }
+    .proto-tabs {
+      display: inline-flex;
+      gap: 5px;
+      background: #0b0e14;
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid #263042;
+    }
+    .proto-tab {
+      background: transparent;
+      border: 1px solid transparent;
+      color: #9aa7bd;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .proto-tab:hover { color: #eef2f7; }
+    .proto-tab.active {
+      background: rgba(216, 174, 86, 0.16);
+      border-color: rgba(216, 174, 86, 0.5);
+      color: #f4d68c;
+    }
     .story {
-      margin-bottom: 20px;
+      margin-bottom: 18px;
       border: 1px solid #232c3d;
       border-radius: 12px;
       overflow: hidden;
@@ -55,6 +79,7 @@
       background: rgba(54, 232, 120, 0.14);
       border: 1px solid rgba(54, 232, 120, 0.45);
       color: #74f5a3;
+      white-space: nowrap;
     }
     .check-badge.fail {
       background: rgba(255, 105, 110, 0.18);
@@ -81,7 +106,12 @@
 <body>
   <div class="toolbar">
     <h1>▲ Tact HUD Storybook</h1>
-    <span style="color:#8f9db3;font-size:12px">Renders the real <code>overlay.html</code> + <code>overlay.css</code> + <code>overlay.js</code> inside 1240px Tauri window frames</span>
+    <div class="proto-tabs" id="proto-tabs">
+      <button type="button" class="proto-tab active" data-proto="compare">Compare All 3</button>
+      <button type="button" class="proto-tab" data-proto="pill">Pill Bar</button>
+      <button type="button" class="proto-tab" data-proto="ghost">Ghost Minimal</button>
+      <button type="button" class="proto-tab" data-proto="wings">Split Wings</button>
+    </div>
     <span style="flex:1"></span>
     <label>
       Opacity <strong id="op-lbl">78%</strong>
@@ -175,26 +205,40 @@
       },
     ];
 
+    const COMPARE_CARDS = [
+      { layout: 'pill', label: 'Prototype 1 — Pill Bar (Default)', desc: 'Frosted glass capsule · Stress Test' },
+      { layout: 'ghost', label: 'Prototype 2 — Ghost Minimal', desc: 'Zero box chrome, shadowed text · Stress Test' },
+      { layout: 'wings', label: 'Prototype 3 — Split Wings', desc: 'Left econ pod + open center + right combat pod · Stress Test' },
+    ];
+
     const container = document.getElementById('stories');
     const opRange = document.getElementById('op-range');
     const opLbl = document.getElementById('op-lbl');
     const unlockChk = document.getElementById('unlock-chk');
-    const frames = [];
+    const tabsEl = document.getElementById('proto-tabs');
+    let activeProto = 'compare';
+    let frames = [];
 
     function pushState(entry) {
-      const mode = { clickThrough: !unlockChk.checked, opacity: Number(opRange.value) / 100 };
-      entry.iframe.contentWindow.postMessage({ type: 'tact-storybook-state', mode, hud: entry.story.hud }, '*');
-      setTimeout(() => checkOverflow(entry), 80);
+      const mode = {
+        clickThrough: !unlockChk.checked,
+        opacity: Number(opRange.value) / 100,
+        layout: entry.layout,
+      };
+      entry.iframe.contentWindow.postMessage({ type: 'tact-storybook-state', mode, hud: entry.hud }, '*');
+      setTimeout(() => checkOverflow(entry), 90);
     }
 
     function checkOverflow(entry) {
       try {
         const doc = entry.iframe.contentDocument;
         const bar = doc.getElementById('bar');
-        const strip = doc.getElementById('hud-strip');
-        if (!bar || !strip) return;
+        if (!bar) return;
         const barW = Math.ceil(bar.getBoundingClientRect().width);
-        const overflow = Math.max(0, Math.ceil(bar.scrollWidth - bar.clientWidth), Math.ceil(strip.scrollWidth - strip.clientWidth));
+        let overflow = Math.max(0, Math.ceil(bar.scrollWidth - bar.clientWidth));
+        doc.querySelectorAll('.bar, .strip').forEach((el) => {
+          overflow = Math.max(overflow, Math.ceil(el.scrollWidth - el.clientWidth));
+        });
         if (overflow > 1) {
           entry.badge.className = 'check-badge fail';
           entry.badge.textContent = `CLIPPED +${overflow}px (bar ${barW}px)`;
@@ -207,28 +251,69 @@
       }
     }
 
-    STORIES.forEach((story) => {
-      const sec = document.createElement('section');
-      sec.className = 'story';
-      sec.innerHTML = `
-        <div class="story-head">
-          <div><strong>${story.name}</strong> <span class="meta">· ${story.meta}</span></div>
-          <span class="check-badge">Checking…</span>
-        </div>
-        <div class="stage"><iframe src="overlay.html" title="${story.name}"></iframe></div>
-      `;
-      container.appendChild(sec);
-      const entry = { story, iframe: sec.querySelector('iframe'), badge: sec.querySelector('.check-badge') };
-      frames.push(entry);
-      entry.iframe.addEventListener('load', () => pushState(entry));
-    });
+    function buildStories() {
+      container.innerHTML = '';
+      frames = [];
+      const items = activeProto === 'compare'
+        ? [
+            ...COMPARE_CARDS.map((c) => ({
+              title: c.label,
+              meta: c.desc,
+              layout: c.layout,
+              hud: STORIES[0].hud,
+            })),
+            {
+              title: 'Prototype 3 — Split Wings (Early Lane Phase)',
+              meta: 'Clean light layout when no objectives/bounties are active',
+              layout: 'wings',
+              hud: STORIES[2].hud,
+            },
+          ]
+        : STORIES.map((s) => ({
+            title: s.name,
+            meta: `${s.meta} · layout=${activeProto}`,
+            layout: activeProto,
+            hud: s.hud,
+          }));
+
+      items.forEach((item) => {
+        const sec = document.createElement('section');
+        sec.className = 'story';
+        sec.innerHTML = `
+          <div class="story-head">
+            <div><strong>${item.title}</strong> <span class="meta">· ${item.meta}</span></div>
+            <span class="check-badge">Checking…</span>
+          </div>
+          <div class="stage"><iframe src="overlay.html" title="${item.title}"></iframe></div>
+        `;
+        container.appendChild(sec);
+        const entry = {
+          layout: item.layout,
+          hud: item.hud,
+          iframe: sec.querySelector('iframe'),
+          badge: sec.querySelector('.check-badge'),
+        };
+        frames.push(entry);
+        entry.iframe.addEventListener('load', () => pushState(entry));
+      });
+    }
 
     const syncAll = () => {
       opLbl.textContent = `${opRange.value}%`;
       frames.forEach(pushState);
     };
+
+    tabsEl.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-proto]');
+      if (!btn) return;
+      activeProto = btn.dataset.proto;
+      tabsEl.querySelectorAll('.proto-tab').forEach((b) => b.classList.toggle('active', b === btn));
+      buildStories();
+    });
+
     opRange.oninput = syncAll;
     unlockChk.onchange = syncAll;
+    buildStories();
   </script>
 </body>
 </html>
