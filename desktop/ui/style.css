@@ -454,3 +454,60 @@ ol.deaths li { margin: 5px 0; }
   border: 1px solid var(--border);
 }
 
+/* Tact v0.6: Updater button, 5-Factor Draft chips, Mock scenarios, Riot legal */
+.update-btn {
+  background: rgba(216, 174, 86, 0.16);
+  border-color: var(--gold);
+  color: var(--gold);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.update-btn:hover {
+  background: rgba(216, 174, 86, 0.28);
+  border-color: var(--gold);
+}
+.wr-pill {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+}
+.wr-pill.good { border-color: var(--good); color: var(--good); }
+.wr-pill.warn { border-color: var(--warning); color: var(--warning); }
+.factor-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 2px 0 4px;
+}
+.factor-chip {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.factor-chip.pos { border-color: rgba(29, 185, 84, 0.45); color: #5ce68a; }
+.factor-chip.neg { border-color: rgba(229, 72, 77, 0.45); color: #ff8c90; }
+.scenario-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.legal-note {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 6px;
+}
+

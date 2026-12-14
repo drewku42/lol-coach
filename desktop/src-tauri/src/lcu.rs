@@ -367,7 +367,7 @@ pub async fn import_runes(
             let name = p["name"].as_str().unwrap_or("");
             if editable && id > 0 {
                 editable_ids.push(id);
-                if name.starts_with("lol-coach:") {
+                if name.starts_with("Tact:") || name.starts_with("lol-coach:") {
                     delete_id = Some(id);
                 }
             }

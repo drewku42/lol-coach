@@ -1,19 +1,17 @@
-# lol-coach Desktop (Tauri 2 + Rust)
+# Tact Desktop (Tauri 2 + Rust)
 
-A fast, lightweight native desktop companion for League of Legends built with **Tauri 2** and a **pure Rust** backend — no Electron/Chromium overhead and no Node.js runtime required for end users.
+**Tact** is a fast, free, ad-free native League of Legends companion built with **Tauri 2** and a **pure Rust** backend — no Overwolf, no Electron/Chromium overhead, and 100% deterministic (zero LLM costs).
 
-## What's included
+## What's included in v0.6
 
 - **Native OS webview + pure Rust backend** (~8–10 MB installer, ~35–50 MB RAM while League is open)
-- **Live Champ Select Helper** — auto-detects Champ Select via the League Client (LCU), scores picks from *your* champion pool against enemy threats and team AP/AD balance, plus an offline Draft Simulator
-- **1-Click Rune & Summoner Spell Import** — pushes OP.GG matchup/champion runes and spells straight into the League Client (respecting your Flash-on-D vs F preference)
-- **Comp-Aware Build Pivots & "Challenger Earpiece" Pre-Game Plan** — flags enemy healing, armor-stacking tanks, pick CC, heavy AP, and dive threats with concrete item pivots + 1-click AI Challenger pre-game brief
-- **Single-Monitor Transparent In-Game Overlay HUD** — powered by Riot's official Live Client Data API (`127.0.0.1:2999`) for live CS/min, lane & team item-gold diff, active focus progress, and timing-aware coaching nudges (`Ctrl+Shift+H` show/hide, `Ctrl+Shift+O` unlock drag / lock click-through; use Borderless video mode in League)
-- **Shared config & cache** with the Claude Code plugin (`~/.config/lol-coach/config.json`, `plan.json`, and gzipped `~/.cache/lol-coach/` match/timeline cache)
-- **In-app Settings & Onboarding** — enter/rotate your Riot API key, Riot ID, and server directly in the app (no terminal setup needed)
-- **System tray & post-game notifications** — closes quietly to tray and notifies you with your match summary when a game finishes
+- **5-Factor Draft Pick Engine** — auto-detects Champ Select via the League Client (LCU), combines Riot Champion Mastery v4 + Bayesian-shrunk personal WR/GD@15 + parallel OP.GG matchup counters + bot-lane/comp synergy + AD/AP balance + blind-pick safety into a calibrated **Predicted Win %** with itemized `+X.X%` factor chips
+- **1-Click Rune & Summoner Spell Import** — pushes OP.GG runes and spells straight into the League Client (respecting your Flash-on-D vs F preference)
+- **Archetype-Aware Comp Build Pivots** — flags enemy healing, armor-stacking tanks, pick CC, heavy AP, and dive threats with clean Last Whisper exclusivity (never recommending both LDR and Mortal Reminder) and archetype-aware pivots (Crit vs On-Hit ADCs, AP, Bruisers)
+- **Single-Monitor Transparent In-Game HUD Overlay + Live Next Buy Adapter** — powered by Riot's official Live Client Data API (`127.0.0.1:2999`) for live CS/min, lane & team item-gold diff, real-time **Next Buy** build pivots based on who is actually fed or stacking armor (clearing once purchased), active focus progress, and timing cues (`Ctrl+Shift+H` show/hide, `Ctrl+Shift+O` unlock drag / lock click-through; use Borderless video mode in League), plus a **3-Scenario Mock Switcher** for instant testing
 - **Visual Game Review + Ward Cadence Inspector** — gold lead charts, Summoner's Rift death map, ward timeline & blind drought detection, OP.GG matchup build checks, and full scoreboards
-- **Dual-mode AI Coach Chat** — uses your local Claude Code CLI login *or* an optional Anthropic API key directly in Settings
+- **Signed Auto-Updates** — checks GitHub Releases (`latest.json`) automatically with Ed25519 signature verification and 1-click install & restart
+- **System tray & post-game notifications** — closes quietly to tray and notifies you with your match summary when a game finishes
 
 ## Local Development
 
@@ -27,7 +25,7 @@ A fast, lightweight native desktop companion for League of Legends built with **
 cargo test --manifest-path desktop/src-tauri/Cargo.toml
 ```
 
-### Run in dev mode
+### Run in dev mode (hot-reload UI + instant Rust rebuilds)
 ```bash
 cd desktop && cargo tauri dev
 ```
@@ -37,4 +35,12 @@ cd desktop && cargo tauri dev
 cd desktop && cargo tauri build
 ```
 
-Or trigger the **Desktop App Build & Tests** GitHub Actions workflow (`.github/workflows/desktop.yml`) to build Windows (`.msi`/`.exe`), macOS (`.dmg`), and Linux installers automatically.
+### Cut a signed release (triggers auto-updates)
+```bash
+git tag v0.6.0 && git push origin v0.6.0
+```
+GitHub Actions (`.github/workflows/desktop.yml`) runs all tests, signs installers with `TAURI_SIGNING_PRIVATE_KEY`, publishes Windows (`.msi`/`.exe`), macOS Universal (`.dmg`), and Linux (`.AppImage`/`.deb`) bundles plus `latest.json` to GitHub Releases.
+
+---
+
+*Tact isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.*

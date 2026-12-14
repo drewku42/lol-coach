@@ -1,7 +1,8 @@
-// Official Riot Live Client Data API (https://127.0.0.1:2999/liveclientdata/allgamedata)
+// Tact — Official Riot Live Client Data API (https://127.0.0.1:2999/liveclientdata/allgamedata)
 // 100% ToS-compliant, local-only, zero Riot API calls, zero memory reading.
-// Powers the single-monitor transparent HUD overlay + "Challenger Earpiece" nudges.
+// Powers the single-monitor transparent HUD overlay, Live Game-State Build Adapter, and timing cues.
 use crate::analysis::{clock, round_dec};
+use crate::draft::{norm_champ, traits_of, BuildArchetype, DamageType};
 use crate::plan::Focus;
 use crate::riot::StaticData;
 use reqwest::Client;
@@ -30,6 +31,17 @@ pub struct EarpieceNudge {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LiveNextBuy {
+    pub priority: String, // "high" | "medium"
+    pub tag: String,      // e.g. "ANTI-HEAL", "ARMOR PEN", "SURVIVAL", "MAGIC RESIST"
+    pub item: String,
+    pub cost: i64,
+    pub can_afford: bool,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LivePlayerGold {
     pub champion: String,
     pub position: String,
@@ -39,6 +51,8 @@ pub struct LivePlayerGold {
     pub deaths: i64,
     pub assists: i64,
     pub cs: i64,
+    #[serde(default)]
+    pub item_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +60,8 @@ pub struct LivePlayerGold {
 pub struct LiveHudSnapshot {
     pub active: bool,
     pub is_mock: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mock_scenario: Option<String>,
     pub game_time_sec: f64,
     pub clock: String,
     pub game_mode: String,
@@ -68,6 +84,7 @@ pub struct LiveHudSnapshot {
     pub team_gold_diff: i64,
     pub lane_gold_diff: Option<i64>,
     pub lane_opponent: Option<String>,
+    pub next_buy: Option<LiveNextBuy>,
     pub focuses: Vec<LiveFocusTrack>,
     pub nudges: Vec<EarpieceNudge>,
     pub allies: Vec<LivePlayerGold>,
@@ -92,6 +109,222 @@ fn norm_pos(p: &str) -> &'static str {
         "UTILITY" | "SUPPORT" => "support",
         _ => "",
     }
+}
+
+fn is_armor_item(id: i64) -> bool {
+    matches!(
+        id,
+        3047 | // Plated Steelcaps
+        3075 | // Thornmail
+        3076 | // Bramble Vest
+        3082 | // Warden's Mail
+        3110 | // Frozen Heart
+        3143 | // Randuin's Omen
+        3068 | // Sunfire Aegis
+        6662 | // Iceborn Gauntlet
+        6665 | // Jak'Sho
+        3742 | // Dead Man's Plate
+        2502 | // Unending Despair
+        3026 | // Guardian Angel
+        3157 | // Zhonya's Hourglass
+        6333   // Death's Dance
+    )
+}
+
+fn has_any(ids: &[i64], targets: &[i64]) -> bool {
+    ids.iter().any(|id| targets.contains(id))
+}
+
+/// Live Game-State Build Adapter: inspects *who is actually fed* and *what enemies actually bought*,
+/// while suppressing reminders for items already present in the player's own inventory.
+fn compute_live_next_buy(
+    game_time: f64,
+    my_champ: &str,
+    my_role: &str,
+    current_gold: i64,
+    my_item_ids: &[i64],
+    enemies: &[LivePlayerGold],
+) -> Option<LiveNextBuy> {
+    if game_time < 300.0 || enemies.is_empty() {
+        return None;
+    }
+
+    let my_t = traits_of(my_champ);
+    let is_adc = my_role == "adc";
+
+    let owns_anti_heal = has_any(my_item_ids, &[3123, 3033, 3916, 3165, 3076, 3075, 6609]);
+    let owns_armor_pen = has_any(my_item_ids, &[3036, 3033, 3035, 3302, 6694, 3071]);
+    let owns_mr = has_any(my_item_ids, &[3155, 3156, 3091, 3102, 3111, 2504, 4401, 3302]);
+    let owns_qss = has_any(my_item_ids, &[3140, 3139]);
+    let owns_anti_dive = has_any(my_item_ids, &[3026, 3157, 3072, 3047]);
+
+    let avg_enemy_gold = enemies.iter().map(|e| e.item_gold).sum::<i64>() / (enemies.len().max(1) as i64);
+
+    // 1. Scan live enemy states
+    let mut fed_healer: Option<&LivePlayerGold> = None;
+    let mut fed_ap: Option<&LivePlayerGold> = None;
+    let mut fed_ad_diver: Option<&LivePlayerGold> = None;
+    let mut enemy_armor_items = 0usize;
+    let mut armor_stacker: Option<&LivePlayerGold> = None;
+    let mut pick_cc_threat: Option<&LivePlayerGold> = None;
+
+    for e in enemies {
+        let t = traits_of(&e.champion);
+        let is_fed = e.kills >= 4 || (e.kills >= 3 && e.deaths <= 2) || (e.item_gold - avg_enemy_gold >= 1200 && game_time >= 600.0);
+        let armor_ct = e.item_ids.iter().filter(|&&id| is_armor_item(id)).count();
+        enemy_armor_items += armor_ct;
+        if armor_ct >= 2 && armor_stacker.is_none() {
+            armor_stacker = Some(e);
+        }
+
+        if t.healing && (is_fed || enemies.iter().filter(|x| traits_of(&x.champion).healing).count() >= 2) {
+            if fed_healer.map(|cur| e.kills > cur.kills).unwrap_or(true) {
+                fed_healer = Some(e);
+            }
+        }
+        if t.dmg == DamageType::Ap && is_fed {
+            if fed_ap.map(|cur| e.kills > cur.kills).unwrap_or(true) {
+                fed_ap = Some(e);
+            }
+        }
+        if t.dive && t.dmg != DamageType::Ap && is_fed {
+            if fed_ad_diver.map(|cur| e.kills > cur.kills).unwrap_or(true) {
+                fed_ad_diver = Some(e);
+            }
+        }
+        if matches!(
+            norm_champ(&e.champion).as_str(),
+            "malzahar" | "lissandra" | "amumu" | "leona" | "ashe" | "morgana" | "twistedfate"
+        ) {
+            pick_cc_threat = Some(e);
+        }
+    }
+
+    // Priority A: Combined Enemy Armor-Stacking + Fed Healer (Crit/Lethality → Mortal Reminder in 1 slot!)
+    if enemy_armor_items >= 2 && fed_healer.is_some() && !owns_armor_pen && my_t.dmg != DamageType::Ap {
+        let healer = fed_healer.unwrap();
+        let (item, cost) = if owns_anti_heal {
+            ("Finish Mortal Reminder", 2500)
+        } else {
+            ("Executioner's (800g) → Mortal Reminder", 800)
+        };
+        return Some(LiveNextBuy {
+            priority: "high".into(),
+            tag: "LIVE PIVOT".into(),
+            item: item.into(),
+            cost,
+            can_afford: current_gold >= cost,
+            reason: format!(
+                "{} armor items live + {} ({}/{}) sustain — Mortal solves both in one slot.",
+                enemy_armor_items, healer.champion, healer.kills, healer.deaths
+            ),
+        });
+    }
+
+    // Priority B: Enemies actually stacking armor in live inventory (>= 2 armor items, >= 11m)
+    if enemy_armor_items >= 2 && game_time >= 660.0 && !owns_armor_pen && my_t.dmg != DamageType::Ap {
+        let (item, cost) = match my_t.archetype {
+            BuildArchetype::OnHitAdc => ("Terminus", 3000),
+            BuildArchetype::LethalityAd => ("Serylda's Grudge", 3000),
+            BuildArchetype::AdBruiser => ("Black Cleaver", 3000),
+            _ => ("Last Whisper (1450g) → LDR", 1450),
+        };
+        let who = armor_stacker
+            .map(|e| format!("{} is stacking armor", e.champion))
+            .unwrap_or_else(|| format!("Enemy team built {enemy_armor_items} armor items"));
+        return Some(LiveNextBuy {
+            priority: "high".into(),
+            tag: "ARMOR PEN".into(),
+            item: item.into(),
+            cost,
+            can_afford: current_gold >= cost,
+            reason: format!("{who} — prioritize % armor pen before 4th item."),
+        });
+    }
+
+    // Priority C: Fed enemy healer and you don't own anti-heal yet
+    if let Some(healer) = fed_healer {
+        if !owns_anti_heal && game_time >= 480.0 {
+            let (item, cost) = match my_t.archetype {
+                BuildArchetype::ApCarry | BuildArchetype::Enchanter => ("Oblivion Orb", 800),
+                BuildArchetype::Tank => ("Bramble Vest", 800),
+                _ => ("Executioner's Calling", 800),
+            };
+            return Some(LiveNextBuy {
+                priority: "high".into(),
+                tag: "ANTI-HEAL".into(),
+                item: item.into(),
+                cost,
+                can_afford: current_gold >= cost,
+                reason: format!(
+                    "{} is {}/{} — 800g Grievous Wounds pays for itself in the very next fight.",
+                    healer.champion, healer.kills, healer.deaths
+                ),
+            });
+        }
+    }
+
+    // Priority D: Fed AD Assassin / Diver threatening ADC
+    if let Some(diver) = fed_ad_diver {
+        if is_adc && !owns_anti_dive && game_time >= 720.0 {
+            let (item, cost) = match my_t.archetype {
+                BuildArchetype::OnHitAdc => ("Seeker's / Zhonya's or GA", 1600),
+                _ => ("Guardian Angel / Plated Steelcaps", 1200),
+            };
+            return Some(LiveNextBuy {
+                priority: "high".into(),
+                tag: "ANTI-DIVE".into(),
+                item: item.into(),
+                cost,
+                can_afford: current_gold >= cost,
+                reason: format!(
+                    "{} is {}/{} ({}g items) — hold mobility and add an armor/revive buffer.",
+                    diver.champion, diver.kills, diver.deaths, diver.item_gold
+                ),
+            });
+        }
+    }
+
+    // Priority E: Fed AP Carry and you don't own MR yet
+    if let Some(ap) = fed_ap {
+        if !owns_mr && game_time >= 720.0 {
+            let (item, cost) = match my_t.archetype {
+                BuildArchetype::OnHitAdc => ("Negatron (850g) → Wit's End", 850),
+                BuildArchetype::ApCarry => ("Verdant Barrier → Banshee's", 1600),
+                _ => ("Hexdrinker (1300g) → Maw", 1300),
+            };
+            return Some(LiveNextBuy {
+                priority: "medium".into(),
+                tag: "MAGIC RESIST".into(),
+                item: item.into(),
+                cost,
+                can_afford: current_gold >= cost,
+                reason: format!(
+                    "{} is {}/{} — a single MR component stops AP burst one-shots.",
+                    ap.champion, ap.kills, ap.deaths
+                ),
+            });
+        }
+    }
+
+    // Priority F: Mid-game suppression/pick CC threat for ADC
+    if let Some(cc) = pick_cc_threat {
+        if is_adc && !owns_qss && game_time >= 960.0 {
+            return Some(LiveNextBuy {
+                priority: "medium".into(),
+                tag: "CC SURVIVAL".into(),
+                item: "Quicksilver Sash (1300g)".into(),
+                cost: 1300,
+                can_afford: current_gold >= 1300,
+                reason: format!(
+                    "{} pick CC can end objective fights — sit on QSS after 2 core items.",
+                    cc.champion
+                ),
+            });
+        }
+    }
+
+    None
 }
 
 pub async fn poll_live_game(
@@ -148,14 +381,19 @@ pub fn parse_live_payload(
         .to_string();
     let my_role = norm_pos(me_row["position"].as_str().unwrap_or("")).to_string();
 
-    let item_value_of = |p: &Value| -> i64 {
-        p["items"]
+    let item_value_of = |p: &Value| -> (i64, Vec<i64>) {
+        let mut ids = Vec::new();
+        let total = p["items"]
             .as_array()
             .map(|items| {
                 items
                     .iter()
                     .map(|it| {
-                        let id = it["itemID"].as_i64().unwrap_or(0).to_string();
+                        let id_num = it["itemID"].as_i64().unwrap_or(0);
+                        if id_num > 0 {
+                            ids.push(id_num);
+                        }
+                        let id = id_num.to_string();
                         let price = it["price"].as_i64().unwrap_or(0);
                         let count = it["count"].as_i64().unwrap_or(1).max(1);
                         let unit = static_data.item_gold.get(&id).copied().unwrap_or(price);
@@ -163,7 +401,8 @@ pub fn parse_live_payload(
                     })
                     .sum()
             })
-            .unwrap_or(0)
+            .unwrap_or(0);
+        (total, ids)
     };
 
     let mut allies = Vec::new();
@@ -171,6 +410,7 @@ pub fn parse_live_payload(
     let mut ally_gold = 0i64;
     let mut enemy_gold = 0i64;
     let mut my_item_gold = 0i64;
+    let mut my_item_ids: Vec<i64> = Vec::new();
     let mut lane_opp_gold: Option<i64> = None;
     let mut lane_opp_name: Option<String> = None;
 
@@ -178,11 +418,12 @@ pub fn parse_live_payload(
         let team = p["team"].as_str().unwrap_or("");
         let pos = norm_pos(p["position"].as_str().unwrap_or("")).to_string();
         let champ = p["championName"].as_str().unwrap_or("?").to_string();
-        let ig = item_value_of(p);
+        let (ig, ids) = item_value_of(p);
         let sc = &p["scores"];
         let is_me = std::ptr::eq(p, me_row);
         if is_me {
             my_item_gold = ig;
+            my_item_ids = ids.clone();
         }
         let row = LivePlayerGold {
             champion: champ.clone(),
@@ -193,6 +434,7 @@ pub fn parse_live_payload(
             deaths: sc["deaths"].as_i64().unwrap_or(0),
             assists: sc["assists"].as_i64().unwrap_or(0),
             cs: sc["creepScore"].as_i64().unwrap_or(0),
+            item_ids: ids,
         };
         if team == my_team {
             ally_gold += ig;
@@ -225,15 +467,9 @@ pub fn parse_live_payload(
         None
     };
 
-    let my_items = me_row["items"].as_array();
-    let has_item = |id: i64| -> bool {
-        my_items
-            .map(|arr| arr.iter().any(|it| it["itemID"].as_i64() == Some(id)))
-            .unwrap_or(false)
-    };
-    let has_control_ward = has_item(2055);
-    let has_farsight = has_item(3363);
-    let has_yellow_trinket = has_item(3340);
+    let has_control_ward = my_item_ids.contains(&2055);
+    let has_farsight = my_item_ids.contains(&3363);
+    let has_yellow_trinket = my_item_ids.contains(&3340);
 
     let lane_gold_diff = lane_opp_gold.map(|og| (my_item_gold + current_gold) - og);
     let team_gold_diff = ally_gold - enemy_gold;
@@ -268,6 +504,15 @@ pub fn parse_live_payload(
         }
     }
 
+    let next_buy = compute_live_next_buy(
+        game_time,
+        &my_champ,
+        &my_role,
+        current_gold,
+        &my_item_ids,
+        &enemies,
+    );
+
     let nudges = build_earpiece_nudges(
         game_time,
         &my_role,
@@ -285,6 +530,7 @@ pub fn parse_live_payload(
     Some(LiveHudSnapshot {
         active: true,
         is_mock: false,
+        mock_scenario: None,
         game_time_sec: game_time,
         clock: clock((game_time * 1000.0) as i64),
         game_mode,
@@ -307,6 +553,7 @@ pub fn parse_live_payload(
         team_gold_diff,
         lane_gold_diff,
         lane_opponent: lane_opp_name,
+        next_buy,
         focuses,
         nudges,
         allies,
@@ -350,35 +597,39 @@ fn build_earpiece_nudges(
         out.push(EarpieceNudge {
             severity: "warn".into(),
             title: "Swap to Farsight (Blue)".into(),
-            body: "Don't face-check dark river/jungle with Yellow Trinket — swap to Blue Trinket on next base.".into(),
+            body: "Past 14:00 & Lv 9 — swap Yellow Trinket to Blue so you never face-check dark river bushes.".into(),
         });
     }
 
-    if (840.0..=1500.0).contains(&game_time) && (kills >= 4 || lane_gold_diff.unwrap_or(0) >= 1000) {
-        out.push(EarpieceNudge {
-            severity: "good".into(),
-            title: "Protect your mid-game bounty".into(),
-            body: if role == "adc" {
-                "You're ahead on your 2-item spike. Hold mid wave, only catch side waves to river, play around objectives.".into()
-            } else {
-                "You hold the lead — force fights around objectives with vision instead of solo skirmishes.".into()
-            },
-        });
-    }
-
-    if game_time >= 1500.0 && deaths <= 3 && kills >= 5 {
+    if current_gold >= 1350 && game_time >= 300.0 {
         out.push(EarpieceNudge {
             severity: "info".into(),
-            title: "Late-game death discipline".into(),
-            body: "Death timers are 40s+. Stay grouped behind frontline and wait for key enemy CC before stepping up.".into(),
+            title: format!("Recall window ({}g in bag)", current_gold),
+            body: "Crash the next wave and spend gold before contesting river or dragon.".into(),
         });
     }
 
-    if out.is_empty() && game_time >= 300.0 && cs_per_min >= 7.2 && role != "support" {
+    if game_time >= 840.0 && game_time <= 1500.0 && lane_gold_diff.unwrap_or(0) >= 800 && kills >= 3 && deaths <= 2 {
         out.push(EarpieceNudge {
             severity: "good".into(),
-            title: "Strong farm pace".into(),
-            body: format!("Running {cs_per_min:.1} CS/min — keep banking clean waves between skirmishes."),
+            title: "Protect your lead".into(),
+            body: "You're ahead with a bounty — shove mid wave first, rotate with support, avoid solo sidelane face-checks.".into(),
+        });
+    }
+
+    if game_time >= 600.0 && role != "support" && cs_per_min > 0.0 && cs_per_min < 6.0 {
+        out.push(EarpieceNudge {
+            severity: "warn".into(),
+            title: "CS pace slipping".into(),
+            body: format!("Currently {cs_per_min:.1} CS/m — catch mid waves cleanly between skirmishes."),
+        });
+    }
+
+    if game_time >= 1500.0 && deaths >= 4 {
+        out.push(EarpieceNudge {
+            severity: "warn".into(),
+            title: "Late-game death timers".into(),
+            body: "One pick loses Baron or game — stay behind frontline and wait for key enemy CC.".into(),
         });
     }
 
@@ -386,69 +637,209 @@ fn build_earpiece_nudges(
     out
 }
 
-/// Sample HUD snapshot for testing & positioning the overlay on a single monitor before queuing.
-pub fn mock_snapshot() -> LiveHudSnapshot {
-    LiveHudSnapshot {
-        active: true,
-        is_mock: true,
-        game_time_sec: 985.0,
-        clock: "16:25".into(),
-        game_mode: "CLASSIC".into(),
-        champion: "Lucian".into(),
-        role: "adc".into(),
-        level: 10,
-        current_gold: 1120,
-        kills: 6,
-        deaths: 1,
-        assists: 4,
-        cs: 128,
-        cs_per_min: 7.8,
-        projected_cs_10: None,
-        ward_score: 14.0,
-        has_control_ward: false,
-        has_farsight: false,
-        has_yellow_trinket: true,
-        ally_item_gold: 27850,
-        enemy_item_gold: 25400,
-        team_gold_diff: 2450,
-        lane_gold_diff: Some(1650),
-        lane_opponent: Some("Vayne".into()),
-        focuses: vec![
-            LiveFocusTrack {
-                title: "Mid-game deaths".into(),
-                metric: "mid_deaths".into(),
-                current: 0.0,
-                threshold: 1.0,
-                op: "<=".into(),
-                passing: true,
-            },
-            LiveFocusTrack {
-                title: "Control ward".into(),
-                metric: "control_wards".into(),
-                current: 0.0,
-                threshold: 1.0,
-                op: ">=".into(),
-                passing: false,
-            },
-        ],
-        nudges: vec![
-            EarpieceNudge {
-                severity: "warn".into(),
-                title: "Swap to Farsight (Blue)".into(),
-                body: "Don't face-check dark river/jungle with Yellow Trinket — swap to Blue Trinket on next base.".into(),
-            },
-            EarpieceNudge {
-                severity: "good".into(),
-                title: "Protect your mid-game bounty".into(),
-                body: "You're +1,650g ahead on your 2-item spike. Hold mid wave and play around objectives.".into(),
-            },
-        ],
-        allies: vec![
-            LivePlayerGold { champion: "Lucian".into(), position: "adc".into(), is_me: true, item_gold: 6400, kills: 6, deaths: 1, assists: 4, cs: 128 },
-        ],
-        enemies: vec![
-            LivePlayerGold { champion: "Vayne".into(), position: "adc".into(), is_me: false, item_gold: 4750, kills: 1, deaths: 4, assists: 2, cs: 102 },
-        ],
+/// Generates realistic mock HUD snapshots for instant single-monitor testing without launching League.
+pub fn mock_snapshot(scenario: &str) -> LiveHudSnapshot {
+    match scenario {
+        "tanks" => {
+            let enemies = vec![
+                LivePlayerGold {
+                    champion: "Ornn".into(),
+                    position: "top".into(),
+                    is_me: false,
+                    item_gold: 6400,
+                    kills: 2,
+                    deaths: 1,
+                    assists: 6,
+                    cs: 158,
+                    item_ids: vec![3047, 3068, 3075], // Steelcaps + Sunfire + Thornmail
+                },
+                LivePlayerGold {
+                    champion: "Amumu".into(),
+                    position: "jungle".into(),
+                    is_me: false,
+                    item_gold: 5600,
+                    kills: 3,
+                    deaths: 2,
+                    assists: 8,
+                    cs: 122,
+                    item_ids: vec![3047, 3110], // Steelcaps + Frozen Heart
+                },
+                LivePlayerGold {
+                    champion: "Soraka".into(),
+                    position: "support".into(),
+                    is_me: false,
+                    item_gold: 4200,
+                    kills: 0,
+                    deaths: 1,
+                    assists: 11,
+                    cs: 18,
+                    item_ids: vec![3504],
+                },
+                LivePlayerGold {
+                    champion: "Jinx".into(),
+                    position: "adc".into(),
+                    is_me: false,
+                    item_gold: 6100,
+                    kills: 4,
+                    deaths: 3,
+                    assists: 4,
+                    cs: 162,
+                    item_ids: vec![3006, 3031],
+                },
+            ];
+            let next_buy = compute_live_next_buy(1140.0, "Lucian", "adc", 1650, &[3508, 3006], &enemies);
+            LiveHudSnapshot {
+                active: true,
+                is_mock: true,
+                mock_scenario: Some("tanks".into()),
+                game_time_sec: 1140.0,
+                clock: "19:00".into(),
+                game_mode: "CLASSIC".into(),
+                champion: "Lucian".into(),
+                role: "adc".into(),
+                level: 11,
+                current_gold: 1650,
+                kills: 4,
+                deaths: 2,
+                assists: 5,
+                cs: 156,
+                cs_per_min: 8.2,
+                projected_cs_10: None,
+                ward_score: 16.0,
+                has_control_ward: true,
+                has_farsight: true,
+                has_yellow_trinket: false,
+                ally_item_gold: 29400,
+                enemy_item_gold: 28900,
+                team_gold_diff: 500,
+                lane_gold_diff: Some(850),
+                lane_opponent: Some("Jinx".into()),
+                next_buy,
+                focuses: vec![
+                    LiveFocusTrack { title: "CS / min".into(), metric: "cs_per_min".into(), current: 8.2, threshold: 7.0, op: ">=".into(), passing: true },
+                    LiveFocusTrack { title: "Mid Deaths".into(), metric: "mid_deaths".into(), current: 2.0, threshold: 2.0, op: "<=".into(), passing: true },
+                ],
+                nudges: vec![EarpieceNudge {
+                    severity: "info".into(),
+                    title: "Recall window (1650g in bag)".into(),
+                    body: "Crash mid wave and finish armor pen + anti-heal before 3rd Dragon spawns.".into(),
+                }],
+                allies: vec![],
+                enemies,
+            }
+        }
+        "farsight" => {
+            let enemies = vec![LivePlayerGold {
+                champion: "Aatrox".into(),
+                position: "top".into(),
+                is_me: false,
+                item_gold: 5400,
+                kills: 5,
+                deaths: 1,
+                assists: 2,
+                cs: 124,
+                item_ids: vec![3047, 6610],
+            }];
+            let next_buy = compute_live_next_buy(875.0, "Lucian", "adc", 1150, &[3508, 3006], &enemies);
+            LiveHudSnapshot {
+                active: true,
+                is_mock: true,
+                mock_scenario: Some("farsight".into()),
+                game_time_sec: 875.0,
+                clock: "14:35".into(),
+                game_mode: "CLASSIC".into(),
+                champion: "Lucian".into(),
+                role: "adc".into(),
+                level: 9,
+                current_gold: 1150,
+                kills: 3,
+                deaths: 1,
+                assists: 4,
+                cs: 114,
+                cs_per_min: 7.8,
+                projected_cs_10: None,
+                ward_score: 11.5,
+                has_control_ward: false,
+                has_farsight: false,
+                has_yellow_trinket: true,
+                ally_item_gold: 21500,
+                enemy_item_gold: 20400,
+                team_gold_diff: 1100,
+                lane_gold_diff: Some(920),
+                lane_opponent: Some("Smolder".into()),
+                next_buy,
+                focuses: vec![
+                    LiveFocusTrack { title: "CS / min".into(), metric: "cs_per_min".into(), current: 7.8, threshold: 7.0, op: ">=".into(), passing: true },
+                    LiveFocusTrack { title: "Control Wards".into(), metric: "control_wards".into(), current: 0.0, threshold: 1.0, op: ">=".into(), passing: false },
+                ],
+                nudges: build_earpiece_nudges(875.0, "adc", 9, 1150, 3, 1, 7.8, false, false, true, Some(920)),
+                allies: vec![],
+                enemies,
+            }
+        }
+        _ => {
+            // Default "ahead": fed enemy Zed assassin threatening a snowballing ADC
+            let enemies = vec![
+                LivePlayerGold {
+                    champion: "Zed".into(),
+                    position: "mid".into(),
+                    is_me: false,
+                    item_gold: 6200,
+                    kills: 7,
+                    deaths: 1,
+                    assists: 2,
+                    cs: 138,
+                    item_ids: vec![3142, 6692],
+                },
+                LivePlayerGold {
+                    champion: "Smolder".into(),
+                    position: "adc".into(),
+                    is_me: false,
+                    item_gold: 4600,
+                    kills: 1,
+                    deaths: 3,
+                    assists: 2,
+                    cs: 112,
+                    item_ids: vec![3508],
+                },
+            ];
+            let next_buy = compute_live_next_buy(930.0, "Lucian", "adc", 1450, &[3508, 3006], &enemies);
+            LiveHudSnapshot {
+                active: true,
+                is_mock: true,
+                mock_scenario: Some("ahead".into()),
+                game_time_sec: 930.0,
+                clock: "15:30".into(),
+                game_mode: "CLASSIC".into(),
+                champion: "Lucian".into(),
+                role: "adc".into(),
+                level: 10,
+                current_gold: 1450,
+                kills: 4,
+                deaths: 1,
+                assists: 3,
+                cs: 121,
+                cs_per_min: 7.8,
+                projected_cs_10: None,
+                ward_score: 14.5,
+                has_control_ward: true,
+                has_farsight: true,
+                has_yellow_trinket: false,
+                ally_item_gold: 23400,
+                enemy_item_gold: 22150,
+                team_gold_diff: 1250,
+                lane_gold_diff: Some(1120),
+                lane_opponent: Some("Smolder".into()),
+                next_buy,
+                focuses: vec![
+                    LiveFocusTrack { title: "CS / min".into(), metric: "cs_per_min".into(), current: 7.8, threshold: 7.0, op: ">=".into(), passing: true },
+                    LiveFocusTrack { title: "Mid Deaths".into(), metric: "mid_deaths".into(), current: 1.0, threshold: 2.0, op: "<=".into(), passing: true },
+                ],
+                nudges: build_earpiece_nudges(930.0, "adc", 10, 1450, 4, 1, 7.8, true, true, false, Some(1120)),
+                allies: vec![],
+                enemies,
+            }
+        }
     }
 }
 
@@ -458,43 +849,67 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn parses_live_client_payload_and_generates_earpiece_nudges() {
-        let mut s = StaticData::default();
-        s.item_gold.insert("3508".into(), 3150);
-        s.item_gold.insert("3006".into(), 1100);
+    fn parses_live_client_payload_and_generates_live_next_buy_and_nudges() {
         let payload = json!({
-            "gameData": { "gameTime": 920.0, "gameMode": "CLASSIC" },
-            "activePlayer": { "riotId": "Baja#42069", "level": 10, "currentGold": 850.0 },
+            "gameData": { "gameTime": 900.0, "gameMode": "CLASSIC" },
+            "activePlayer": { "riotId": "Baja#42069", "level": 9, "currentGold": 1100.0 },
             "allPlayers": [
                 {
                     "riotId": "Baja#42069",
                     "championName": "Lucian",
-                    "team": "ORDER",
                     "position": "BOTTOM",
-                    "scores": { "kills": 5, "deaths": 1, "assists": 3, "creepScore": 120, "wardScore": 12.0 },
+                    "team": "ORDER",
+                    "scores": { "kills": 3, "deaths": 1, "assists": 2, "creepScore": 115, "wardScore": 12.0 },
                     "items": [
                         { "itemID": 3508, "price": 3150, "count": 1 },
-                        { "itemID": 3006, "price": 1100, "count": 1 },
                         { "itemID": 3340, "price": 0, "count": 1 }
                     ]
                 },
                 {
-                    "riotId": "Enemy#NA1",
-                    "championName": "Vayne",
+                    "riotId": "EnemyTop#NA1",
+                    "championName": "Aatrox",
+                    "position": "TOP",
                     "team": "CHAOS",
+                    "scores": { "kills": 6, "deaths": 1, "assists": 2, "creepScore": 125, "wardScore": 9.0 },
+                    "items": [{ "itemID": 6610, "price": 3100, "count": 1 }]
+                },
+                {
+                    "riotId": "Enemy#NA1",
+                    "championName": "Smolder",
                     "position": "BOTTOM",
-                    "scores": { "kills": 1, "deaths": 4, "assists": 1, "creepScore": 95, "wardScore": 6.0 },
-                    "items": [{ "itemID": 3006, "price": 1100, "count": 1 }]
+                    "team": "CHAOS",
+                    "scores": { "kills": 1, "deaths": 3, "assists": 1, "creepScore": 95, "wardScore": 8.0 },
+                    "items": [{ "itemID": 3508, "price": 2600, "count": 1 }]
                 }
             ]
         });
-        let snap = parse_live_payload(&payload, &s, &[]).unwrap();
+        let snap = parse_live_payload(&payload, &StaticData::default(), &[]).unwrap();
         assert_eq!(snap.champion, "Lucian");
-        assert_eq!(snap.ally_item_gold, 4250);
-        assert_eq!(snap.enemy_item_gold, 1100);
-        assert_eq!(snap.team_gold_diff, 3150);
-        assert!(snap.has_yellow_trinket);
-        assert!(!snap.has_farsight);
+        assert_eq!(snap.role, "adc");
+        assert_eq!(snap.clock, "15:00");
+        assert!(snap.lane_gold_diff.unwrap() > 1000);
         assert!(snap.nudges.iter().any(|n| n.title.contains("Farsight")));
+        let nb = snap.next_buy.expect("should suggest anti-heal vs 6/1 Aatrox");
+        assert_eq!(nb.tag, "ANTI-HEAL");
+        assert!(nb.can_afford);
+    }
+
+    #[test]
+    fn clears_anti_heal_callout_once_player_owns_executioners() {
+        let enemies = vec![LivePlayerGold {
+            champion: "Aatrox".into(),
+            position: "top".into(),
+            is_me: false,
+            item_gold: 5000,
+            kills: 6,
+            deaths: 1,
+            assists: 2,
+            cs: 120,
+            item_ids: vec![6610],
+        }];
+        let before = compute_live_next_buy(900.0, "Lucian", "adc", 1000, &[3508], &enemies);
+        assert_eq!(before.unwrap().tag, "ANTI-HEAL");
+        let after = compute_live_next_buy(900.0, "Lucian", "adc", 1000, &[3508, 3123], &enemies);
+        assert!(after.is_none());
     }
 }

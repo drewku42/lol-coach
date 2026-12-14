@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "lol-coach",
-  "version": "0.5.0",
-  "identifier": "dev.drewku42.lol-coach",
+  "productName": "Tact",
+  "version": "0.6.0",
+  "identifier": "dev.drewku42.tact",
   "build": {
     "frontendDist": "../ui"
   },
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "lol-coach",
+        "title": "Tact",
         "width": 1280,
         "height": 840,
         "minWidth": 960,
@@ -22,10 +22,10 @@
       },
       {
         "label": "overlay",
-        "title": "lol-coach HUD",
+        "title": "Tact HUD",
         "url": "overlay.html",
-        "width": 320,
-        "height": 340,
+        "width": 332,
+        "height": 390,
         "x": 18,
         "y": 90,
         "resizable": true,
@@ -44,6 +44,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",
@@ -53,7 +54,15 @@
       "icons/icon.png"
     ],
     "category": "Utility",
-    "shortDescription": "League of Legends coaching companion backed by your Riot match data",
-    "longDescription": "Track your rank goal, active coaching focuses, per-game timelines, ward discipline, OP.GG matchup builds, and live League Client state in a fast native desktop app."
+    "shortDescription": "Ultra-light native Rust League of Legends companion & single-monitor HUD",
+    "longDescription": "Tact is a fast, ad-free native Rust companion for League of Legends featuring a single-monitor transparent HUD, 5-factor Draft AI, 1-click LCU rune & spell import, live game-state build pivots, and ward/timeline match review."
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc1REQxQzZFN0E4NUJBQzEKUldUQnVvVjZiaHpkZFhTMWN1M3p4UUdkQ2JCODlkUWNnb0hydkgxZ1dvaW52NldGRzhnTFNXL20K",
+      "endpoints": [
+        "https://github.com/drewku42/lol-coach/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

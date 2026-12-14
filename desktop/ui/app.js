@@ -8,6 +8,7 @@ const rankBadge = document.getElementById('rank-badge');
 const playerPill = document.getElementById('player-pill');
 const lcuPill = document.getElementById('lcu-pill');
 const lcuText = document.getElementById('lcu-text');
+const updateBtn = document.getElementById('update-btn');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => (n === null || n === undefined ? '–' : Number(n).toLocaleString('en-US'));
@@ -70,6 +71,7 @@ const state = {
   queueFilter: 'all',
   overview: null,
   settings: null,
+  updateInfo: null,
   lcu: { connected: false, phase: 'Disconnected', phaseLabel: 'League offline', inGame: false },
   currentReview: null,
 };
@@ -127,7 +129,7 @@ async function renderDashboard(force = false) {
         <h2 style="margin:0">Active focuses</h2>
         <span class="muted small">${o.plan.activeFocuses.length} of 3 · checked automatically after every game</span>
       </div>
-      <div class="grid3">${o.plan.activeFocuses.map(focusCard).join('') || '<div class="card muted small">No active focuses yet. Adopt a suggestion below or ask the AI Coach to design one.</div>'}</div>
+      <div class="grid3">${o.plan.activeFocuses.map(focusCard).join('') || '<div class="card muted small">No active focuses yet. Adopt a suggestion below to start tracking automatically.</div>'}</div>
     </section>
     ${o.plan.openSlots && o.plan.suggestions.length ? `<section>
       <h2>Suggested from your last ${o.allHabits?.sample?.games ?? o.totalGames} games</h2>
@@ -759,19 +761,33 @@ function renderDraftResults(container, res) {
   const tp = res.teamProfile || {};
   const gp = res.gamePlan || {};
 
+  const fmtDelta = (d) => `${d > 0 ? '+' : ''}${Number(d).toFixed(1)}%`;
+
   container.innerHTML = `<div class="container" style="margin:0;max-width:none">
     <div class="grid2">
       <section class="card">
-        <h2>Best Picks From Your ${esc(res.role.toUpperCase())} Pool</h2>
-        ${(res.recommendations || []).length ? `<div class="grid2" style="gap:10px">${res.recommendations.map((rec, i) => `
-          <div class="rec-card ${i === 0 ? 'top-pick' : ''}">
+        <div class="row" style="margin-bottom:10px">
+          <h2 style="margin:0">5-Factor Pick Engine · ${esc(res.role.toUpperCase())}</h2>
+          <span class="spacer"></span>
+          <span class="muted small">Mastery + WR + OP.GG + Comp</span>
+        </div>
+        ${(res.recommendations || []).length ? `<div class="grid2" style="gap:10px">${res.recommendations.map((rec, i) => {
+          const wr = rec.predictedWinRate;
+          const wrCls = wr >= 52.5 ? 'good' : wr <= 48.5 ? 'warn' : '';
+          const factorHtml = (rec.factors || []).length
+            ? `<div class="factor-list">${rec.factors.map((f) => `<span class="factor-chip ${f.delta > 0 ? 'pos' : f.delta < 0 ? 'neg' : ''}">${fmtDelta(f.delta)} ${esc(f.label)}</span>`).join('')}</div>`
+            : '';
+          return `<div class="rec-card ${i === 0 ? 'top-pick' : ''}">
             <div class="row">
               ${champ(rec.champion, 28)}
               <span class="spacer"></span>
+              ${wr != null ? `<span class="wr-pill ${wrCls}">${Number(wr).toFixed(1)}% pred</span>` : ''}
               <button type="button" class="small" data-pick-champ="${esc(rec.champion)}">Select</button>
             </div>
-            <div class="small muted">${rec.reasons.map((x) => `• ${esc(x)}`).join('<br>')}</div>
-          </div>`).join('')}</div>` : '<p class="muted small">Load your Dashboard first (or play a few games in this role) so lol-coach can score picks from your own champion pool.</p>'}
+            ${factorHtml}
+            <div class="small muted">${(rec.reasons || []).map((x) => `• ${esc(x)}`).join('<br>')}</div>
+          </div>`;
+        }).join('')}</div>` : '<p class="muted small">Load your Dashboard first (or play a few games in this role) so Tact can score picks from your own champion pool and mastery.</p>'}
       </section>
 
       <section class="card">
@@ -810,9 +826,9 @@ function renderDraftResults(container, res) {
 
       <section class="card">
         <div class="row" style="margin-bottom:10px">
-          <h2 style="margin:0">Pre-Game "Challenger Earpiece" Plan</h2>
+          <h2 style="margin:0">Pre-Game Matchup Plan</h2>
           <span class="spacer"></span>
-          <button id="btn-challenger-brief" class="primary small" type="button">Ask Challenger Coach</button>
+          <span class="muted small">100% Deterministic · Instant</span>
         </div>
         <div style="display:grid;gap:10px" class="small">
           <div class="plan-step"><h3>Early Game (Lv 1–6)</h3><div>${esc(gp.early || '')}</div></div>
@@ -879,24 +895,22 @@ function renderDraftResults(container, res) {
       }
     };
   }
-
-  const btnCoach = document.getElementById('btn-challenger-brief');
-  if (btnCoach && res.challengerPrompt) {
-    btnCoach.onclick = () => {
-      toggleChat(true);
-      startChat(res.challengerPrompt);
-    };
-  }
 }
 
 // ---- Live Client & Single-Monitor Overlay View --------------------------------
+const MOCK_SCENARIOS = [
+  { id: 'ahead', label: 'Fed Assassin (Ahead)' },
+  { id: 'tanks', label: 'Armor Tanks + Healer' },
+  { id: 'farsight', label: '14:00 Farsight Swap' },
+];
+
 async function renderLive() {
   pageTitle.textContent = 'Live & Overlay';
   setActiveNav('live');
   view.innerHTML = '<div class="container"><p class="muted pad">Checking League Client, Overlay &amp; Spectator…</p></div>';
   const [lcu, ov] = await Promise.all([
     invoke('get_lcu_status'),
-    invoke('get_overlay_state').catch(() => ({ visible: false, clickThrough: true, isMock: false })),
+    invoke('get_overlay_state').catch(() => ({ visible: false, clickThrough: true, isMock: false, mockScenario: 'ahead' })),
   ]);
   updateLcuBadge(lcu);
 
@@ -908,21 +922,28 @@ async function renderLive() {
     liveErr = String(e);
   }
 
+  const activeScenario = ov.mockScenario || 'ahead';
+
   view.innerHTML = `<div class="container">
     <section class="card">
       <div class="row" style="margin-bottom:8px">
-        <h2 style="margin:0">Single-Monitor In-Game Overlay ("Challenger Earpiece")</h2>
+        <h2 style="margin:0">Single-Monitor In-Game HUD Overlay</h2>
         <span class="spacer"></span>
         <span class="status-box ${ov.visible ? 'ok' : ''}" style="padding:4px 10px">
           ${ov.visible ? (ov.isMock ? 'Preview Active' : 'Overlay Visible') : 'Overlay Hidden'} · ${ov.clickThrough ? 'Click-Through Locked' : 'Unlocked (Draggable)'}
         </span>
       </div>
       <p class="muted small" style="margin:0 0 12px">
-        Renders a lightweight frosted HUD directly over League using Riot's official Live Client Data API (<code>127.0.0.1:2999</code>) — live CS/min, lane &amp; team item-gold diff, active focus progress, and timing-aware coaching nudges.
+        Renders a lightweight frosted HUD directly over League using Riot's official Live Client Data API (<code>127.0.0.1:2999</code>) — live CS/min, lane &amp; team item-gold diff, real-time <b>Next Buy</b> build pivots based on who is actually fed or stacking armor, active focus progress, and timing cues.
         <b>Set League's Video Mode to Borderless</b> so the overlay displays cleanly on a single monitor.
       </p>
+      <div class="small muted" style="margin-bottom:6px"><b>Preview Mock Scenarios:</b></div>
+      <div class="scenario-row">
+        ${MOCK_SCENARIOS.map((sc) => `
+          <button type="button" class="${ov.visible && ov.isMock && activeScenario === sc.id ? 'primary' : ''}" data-mock-scenario="${sc.id}">${esc(sc.label)}</button>
+        `).join('')}
+      </div>
       <div class="row" style="margin-bottom:10px">
-        <button id="ov-preview" class="primary" type="button">Preview Overlay (Mock Match)</button>
         <button id="ov-unlock" type="button">${ov.clickThrough ? 'Unlock to Drag / Move' : 'Lock Click-Through'}</button>
         <button id="ov-hide" class="ghost" type="button">Hide Overlay</button>
       </div>
@@ -956,11 +977,14 @@ async function renderLive() {
     </section>
   </div>`;
 
-  document.getElementById('ov-preview').onclick = async () => {
-    await invoke('set_overlay_visible', { visible: true, mock: true });
-    showToast('Overlay preview opened — drag the top bar to position it, then press Ctrl+Shift+O to lock.');
-    await renderLive();
-  };
+  view.querySelectorAll('[data-mock-scenario]').forEach((btn) => {
+    btn.onclick = async () => {
+      const scenario = btn.dataset.mockScenario;
+      await invoke('set_overlay_visible', { visible: true, mock: true, scenario });
+      showToast(`Previewing "${btn.textContent}" — drag top bar to position, press Ctrl+Shift+O to lock.`);
+      await renderLive();
+    };
+  });
   document.getElementById('ov-unlock').onclick = async () => {
     const res = await invoke('toggle_overlay_click_through');
     showToast(res.clickThrough ? 'Overlay locked (click-through)' : 'Overlay unlocked — drag to reposition');
@@ -985,7 +1009,7 @@ async function renderSettings(notice = '') {
     <section class="card">
       <h2>Riot API &amp; Account</h2>
       <p class="muted small" style="margin-top:0">
-        Your key is saved locally in <code>${esc(s.configFile)}</code> (owner-only permissions) and shared with the Claude Code plugin.
+        Your key is saved locally in <code>${esc(s.configFile)}</code> (owner-only permissions).
         Development keys last 24 hours; for permanent personal use, register a <b>Personal API Key</b> at
         <a href="#" id="open-riot-portal">developer.riotgames.com</a>.
       </p>
@@ -1004,21 +1028,6 @@ async function renderSettings(notice = '') {
         <div class="field">
           <label for="s-api-key">Riot API Key ${s.hasApiKey ? `<span class="muted">(saved: ${esc(s.apiKeyPreview)} via ${esc(s.apiKeySource)})</span>` : ''}</label>
           <input id="s-api-key" type="password" placeholder="${s.hasApiKey ? 'Leave blank to keep current key, or paste a new RGAPI- key…' : 'RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'}" autocomplete="off" />
-        </div>
-
-        <hr style="border:0;border-top:1px solid var(--border);width:100%">
-        <h3 style="margin:0">AI Coach Chat</h3>
-        <div class="field">
-          <label for="s-chat-mode">Coach Engine</label>
-          <select id="s-chat-mode">
-            <option value="auto" ${s.chatMode === 'auto' ? 'selected' : ''}>Auto (Anthropic API key if set, else Claude Code CLI)</option>
-            <option value="claude_cli" ${s.chatMode === 'claude_cli' ? 'selected' : ''}>Local Claude Code CLI (uses your Claude subscription)</option>
-            <option value="anthropic_api" ${s.chatMode === 'anthropic_api' ? 'selected' : ''}>Direct Anthropic API Key (standalone, no CLI needed)</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="s-anthropic-key">Optional Anthropic API Key ${s.hasAnthropicKey ? `<span class="muted">(saved: ${esc(s.anthropicKeyPreview)})</span>` : ''}</label>
-          <input id="s-anthropic-key" type="password" placeholder="${s.hasAnthropicKey ? 'Leave blank to keep current key…' : 'sk-ant-...'}" autocomplete="off" />
         </div>
 
         <hr style="border:0;border-top:1px solid var(--border);width:100%">
@@ -1045,6 +1054,22 @@ async function renderSettings(notice = '') {
         </div>
         <div id="verify-out"></div>
       </form>
+    </section>
+
+    <section class="card">
+      <h2>App Updates &amp; About Tact</h2>
+      <div class="row" style="margin-bottom:8px">
+        <span class="small">Installed version: <b>v0.6.0</b></span>
+        <span class="spacer"></span>
+        <button id="btn-check-update" type="button">Check for Updates</button>
+        <button id="btn-install-update" class="primary" type="button" ${state.updateInfo?.available ? '' : 'hidden'}>Install &amp; Restart</button>
+      </div>
+      <div id="update-status" class="small muted">
+        ${state.updateInfo?.available ? `Update <b>v${esc(state.updateInfo.version)}</b> is ready to install.` : 'Signed updates are delivered automatically from GitHub Releases.'}
+      </div>
+      <div class="legal-note">
+        Tact isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+      </div>
     </section>
   </div>`;
 
@@ -1087,8 +1112,6 @@ async function renderSettings(notice = '') {
           riotId: document.getElementById('s-riot-id').value,
           platform: document.getElementById('s-platform').value,
           apiKey: document.getElementById('s-api-key').value || undefined,
-          anthropicApiKey: document.getElementById('s-anthropic-key').value || undefined,
-          chatMode: document.getElementById('s-chat-mode').value,
           flashKey: document.getElementById('s-flash-key').value,
           overlayEnabled: document.getElementById('s-overlay-enabled').checked,
           overlayAutoShow: document.getElementById('s-overlay-auto').checked,
@@ -1099,178 +1122,70 @@ async function renderSettings(notice = '') {
       });
       state.settings = updated;
       document.getElementById('s-api-key').value = '';
-      document.getElementById('s-anthropic-key').value = '';
       showToast('Settings saved');
       await runVerify();
     } catch (err) {
       document.getElementById('verify-out').innerHTML = `<div class="status-box bad">${esc(err)}</div>`;
     }
   };
-}
 
-// ---- Coach Chat Drawer --------------------------------------------------------
-const chatEl = document.getElementById('chat');
-const chatLog = document.getElementById('chatlog');
-const chatInput = document.getElementById('chatinput');
-const chatSend = document.getElementById('chatsend');
-const chatStop = document.getElementById('chatstop');
+  const btnCheckUpd = document.getElementById('btn-check-update');
+  const btnInstUpd = document.getElementById('btn-install-update');
+  const updStatus = document.getElementById('update-status');
 
-let chatSession = null;
-let chatHistory = [];
-let chatBusy = false;
-let currentBubble = null;
-let currentStatus = null;
-let currentText = '';
-
-function md(text) {
-  const inline = (t) => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
-  const out = [];
-  let list = null;
-  const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
-  for (const block of String(text).split(/\n{2,}/)) {
-    for (const line of block.split('\n')) {
-      const b = line.match(/^\s*[-*]\s+(.*)$/), n = line.match(/^\s*\d+[.)]\s+(.*)$/), h = line.match(/^#{1,6}\s+(.*)$/);
-      if (b || n) {
-        const kind = b ? 'ul' : 'ol';
-        if (list !== kind) { close(); out.push(`<${kind}>`); list = kind; }
-        out.push(`<li>${inline((b || n)[1])}</li>`);
-      } else if (line.trim()) {
-        close();
-        out.push(h ? `<p><b>${inline(h[1])}</b></p>` : `<p>${inline(line)}</p>`);
+  btnCheckUpd.onclick = async () => {
+    updStatus.textContent = 'Checking GitHub Releases for updates…';
+    btnCheckUpd.disabled = true;
+    try {
+      const res = await checkForUpdates(false);
+      if (res?.available) {
+        updStatus.innerHTML = `<span style="color:var(--gold)"><b>Update v${esc(res.version)} available!</b> Click Install &amp; Restart to upgrade.</span>`;
+        btnInstUpd.hidden = false;
+      } else {
+        updStatus.innerHTML = `<span style="color:var(--good)">✓ Tact v${esc(res?.currentVersion || '0.6.0')} is up to date.</span>`;
       }
+    } catch (err) {
+      updStatus.innerHTML = `<span style="color:var(--text-secondary)">${esc(err)}</span>`;
+    } finally {
+      btnCheckUpd.disabled = false;
     }
-    close();
-  }
-  return out.join('');
+  };
+
+  btnInstUpd.onclick = () => runInstallUpdate(btnInstUpd, updStatus);
 }
 
-function buildChatContext() {
-  const parts = [];
-  if (state.overview) {
-    const o = state.overview;
-    parts.push(`Player: ${o.riotId} (${o.platform}).`);
-    if (o.plan?.goal) parts.push(`Goal: ${o.plan.goal.current} -> ${o.plan.goal.target} (${o.plan.goal.lpToGo} LP to go).`);
-    if (o.habits?.overall) {
-      const ov = o.habits.overall;
-      parts.push(`Recent (${o.habits.sample.games}g, role=${state.roleFilter}): ${ov.winRate}% WR, ${ov.kda} KDA, ${ov.csPerMin} CS/m, ${ov.controlWardsPerGame} CWs/g.`);
-    }
-  }
-  if (state.route === 'review' && state.currentReview) {
-    const d = state.currentReview.detail;
-    const w = state.currentReview.timeline?.wards;
-    parts.push(`Viewing match ${d.matchId}: ${d.win ? 'WIN' : 'LOSS'} ${d.champion} vs ${d.vs || '?'} (${d.kda}, ${d.csPerMin} CS/m, ${w?.placed ?? 0} wards, ${(w?.droughts || []).length} ward droughts).`);
-  }
-  if (state.route === 'draft' && draftState.lastAnalysis) {
-    const a = draftState.lastAnalysis;
-    parts.push(`In Draft/Matchup: role=${a.role}, champ=${a.myChampion || 'undecided'}, vs=${a.enemyLaner || 'unknown'}.`);
-  }
-  return parts.join('\n');
-}
-
-function renderChatStarters() {
-  const ideas = state.route === 'review'
-    ? ['Review my wards and macro in this game', 'What was my biggest mistake here?', 'Was my build optimal for this matchup?']
-    : state.route === 'draft'
-      ? ['Give me a 15-second lane & win-condition plan for this draft', 'Which situational items matter most against this enemy comp?', 'Should I play aggressive or scale in this matchup?']
-      : ['How am I tracking toward my rank goal?', 'What should I focus on in my next session?', 'Review my recent warding and deaths'];
-  chatLog.innerHTML = `<div class="muted small">Ask about your games, draft, ward habits, builds, or coaching plan.</div>
-    <div class="starters">${ideas.map((t) => `<button type="button" data-starter="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
-  chatLog.querySelectorAll('[data-starter]').forEach((b) => { b.onclick = () => startChat(b.dataset.starter); });
-}
-
-function addMsg(cls, html) {
-  const el = document.createElement('div');
-  el.className = `msg ${cls}`;
-  el.innerHTML = html;
-  chatLog.appendChild(el);
-  chatLog.scrollTop = chatLog.scrollHeight;
-  return el;
-}
-
-async function startChat(message) {
-  message = message.trim();
-  if (!message || chatBusy) return;
-  chatBusy = true;
-  chatSend.disabled = true;
-  chatStop.hidden = false;
-  chatInput.value = '';
-  if (chatLog.querySelector('.starters')) chatLog.innerHTML = '';
-  addMsg('user', esc(message));
-  currentBubble = addMsg('coach', '');
-  currentStatus = document.createElement('div');
-  currentStatus.className = 'working';
-  currentStatus.textContent = 'Thinking…';
-  chatLog.appendChild(currentStatus);
-  currentText = '';
-
-  const historySnapshot = chatHistory.slice(-12);
-  chatHistory.push({ role: 'user', content: message });
-
+// ---- Auto-Updater helpers -----------------------------------------------------
+async function checkForUpdates(silent = true) {
   try {
-    await invoke('send_chat', {
-      message,
-      sessionId: chatSession,
-      context: buildChatContext(),
-      history: historySnapshot,
-    });
+    const res = await invoke('check_for_update');
+    state.updateInfo = res;
+    if (res?.available && updateBtn) {
+      updateBtn.textContent = `Update to v${res.version}`;
+      updateBtn.hidden = false;
+    }
+    return res;
   } catch (err) {
-    handleChatEvent({ type: 'done', error: String(err) });
+    if (!silent) throw err;
+    return null;
   }
 }
 
-function handleChatEvent(e) {
-  if (e.type === 'text' && currentBubble) {
-    currentText += e.delta || '';
-    currentBubble.innerHTML = md(currentText);
-    if (currentStatus) currentStatus.textContent = 'Writing…';
-  } else if (e.type === 'tool' && currentStatus) {
-    currentStatus.textContent = e.label || 'Working…';
-  } else if (e.type === 'done') {
-    if (e.sessionId) chatSession = e.sessionId;
-    if (currentText) chatHistory.push({ role: 'assistant', content: currentText });
-    if (e.error && currentBubble) {
-      currentBubble.classList.add('error');
-      currentBubble.innerHTML = `${currentText ? md(currentText) : ''}<p>${esc(e.error)}</p>`;
-    }
-    if (currentBubble && !currentBubble.innerHTML) currentBubble.remove();
-    if (currentStatus) currentStatus.remove();
-    currentBubble = null;
-    currentStatus = null;
-    chatBusy = false;
-    chatSend.disabled = false;
-    chatStop.hidden = true;
-    chatInput.focus();
-    if (e.planChanged) {
-      state.overview = null;
-      if (state.route === 'dashboard') renderDashboard(true);
-    }
-  }
-  chatLog.scrollTop = chatLog.scrollHeight;
-}
-
-function toggleChat(open) {
-  chatEl.hidden = !open;
-  document.getElementById('chat-toggle').setAttribute('aria-expanded', String(open));
-  if (open) {
-    if (!chatLog.children.length) renderChatStarters();
-    chatInput.focus();
+async function runInstallUpdate(btn, statusEl = null) {
+  if (btn) btn.disabled = true;
+  if (statusEl) statusEl.textContent = 'Downloading signed update and restarting Tact…';
+  showToast('Downloading update… Tact will restart automatically.');
+  try {
+    await invoke('install_update');
+  } catch (err) {
+    showToast(`Update failed: ${err}`);
+    if (statusEl) statusEl.innerHTML = `<span style="color:var(--critical)">${esc(err)}</span>`;
+    if (btn) btn.disabled = false;
   }
 }
 
-document.getElementById('chat-toggle').onclick = () => toggleChat(chatEl.hidden);
-document.getElementById('chatclose').onclick = () => toggleChat(false);
-document.getElementById('chatnew').onclick = () => {
-  if (chatBusy) return;
-  chatSession = null;
-  chatHistory = [];
-  renderChatStarters();
-};
-chatStop.onclick = async () => {
-  await invoke('stop_chat');
-  handleChatEvent({ type: 'done', error: 'Stopped.' });
-};
-document.getElementById('chatform').onsubmit = (e) => { e.preventDefault(); startChat(chatInput.value); };
-chatInput.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); startChat(chatInput.value); } };
+if (updateBtn) {
+  updateBtn.onclick = () => runInstallUpdate(updateBtn);
+}
 
 // ---- Router & global listeners ------------------------------------------------
 async function renderCurrent(force = false) {
@@ -1321,7 +1236,6 @@ document.addEventListener('mouseout', (ev) => {
 
 // ---- Boot ---------------------------------------------------------------------
 async function boot() {
-  listen('chat-event', handleChatEvent);
   listen('lcu-status', (s) => updateLcuBadge(s));
   listen('app-refresh', () => { state.overview = null; renderCurrent(true); });
   listen('champ-select-entered', () => {
@@ -1346,10 +1260,12 @@ async function boot() {
   if (settings.riotId) playerPill.textContent = `${settings.riotId} · ${settings.platform.toUpperCase()}`;
 
   art = await invoke('get_static_data').catch(() => art);
+  // Silently check for signed GitHub Releases in the background.
+  checkForUpdates(true);
 
   if (!settings.hasApiKey || !settings.riotId) {
     state.route = 'settings';
-    await renderSettings('Welcome to lol-coach! Add your Riot API key and Riot ID (or auto-detect from League) to get started.');
+    await renderSettings('Welcome to Tact! Add your Riot API key and Riot ID (or auto-detect from League) to get started.');
   } else {
     await renderDashboard(false);
   }

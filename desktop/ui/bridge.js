@@ -3,7 +3,7 @@ const hasTauri = () => Boolean(window.__TAURI__?.core?.invoke);
 
 export async function invoke(cmd, args = {}) {
   if (!hasTauri()) {
-    throw new Error('This UI runs inside the lol-coach Tauri desktop app.');
+    throw new Error('This UI runs inside the Tact desktop app.');
   }
   return window.__TAURI__.core.invoke(cmd, args);
 }

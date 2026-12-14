@@ -14,7 +14,7 @@ use crate::analysis::{
 };
 use crate::chat::{ChatMessage, ChatStreamEvent};
 use crate::config::{load_config, safe_settings_view, save_settings, SafeSettingsView, SettingsUpdate};
-use crate::draft::DraftInput;
+use crate::draft::{candidate_pool_for_role, norm_champ, CandidateMatchupSignal, DraftInput};
 use crate::lcu::LcuStatus;
 use crate::live_client::LiveHudSnapshot;
 use crate::opgg::OpggClient;
@@ -23,7 +23,7 @@ use crate::plan::{
     RankSnapshot, TIERS,
 };
 use crate::review::review_data;
-use crate::riot::{ResolvedPlayer, RiotClient, StaticData};
+use crate::riot::{ChampionMastery, ResolvedPlayer, RiotClient, StaticData};
 use futures_util::stream::{self, StreamExt};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -34,6 +34,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::Mutex;
 
 pub struct AppState {
@@ -42,8 +43,10 @@ pub struct AppState {
     pub lcu: Arc<Mutex<LcuStatus>>,
     pub active_chat: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     pub cached_records: Arc<Mutex<Vec<GameRecord>>>,
+    pub cached_masteries: Arc<Mutex<Vec<ChampionMastery>>>,
     pub overlay_click_through: Arc<Mutex<bool>>,
     pub overlay_mock: Arc<Mutex<bool>>,
+    pub overlay_mock_scenario: Arc<Mutex<String>>,
     pub latest_hud: Arc<Mutex<Option<LiveHudSnapshot>>>,
 }
 
@@ -55,8 +58,10 @@ impl Default for AppState {
             lcu: Arc::new(Mutex::new(LcuStatus::default())),
             active_chat: Arc::new(Mutex::new(None)),
             cached_records: Arc::new(Mutex::new(Vec::new())),
+            cached_masteries: Arc::new(Mutex::new(Vec::new())),
             overlay_click_through: Arc::new(Mutex::new(true)),
             overlay_mock: Arc::new(Mutex::new(false)),
+            overlay_mock_scenario: Arc::new(Mutex::new("ahead".to_string())),
             latest_hud: Arc::new(Mutex::new(None)),
         }
     }
@@ -426,6 +431,17 @@ async fn analyze_draft_cmd(state: State<'_, AppState>, input: DraftInput) -> Res
         vec![]
     };
 
+    // Warm Champion Mastery v4 pool (cached 12h locally; graceful fallback if no Riot API key yet)
+    let mut masteries = state.cached_masteries.lock().await.clone();
+    if masteries.is_empty() {
+        if let Ok(p) = state.riot.resolve_player(None, None).await {
+            if let Ok(m) = state.riot.champion_masteries(&p, 25).await {
+                *state.cached_masteries.lock().await = m.clone();
+                masteries = m;
+            }
+        }
+    }
+
     // Fetch OP.GG matchup (if both champs known) or general champion build (if only my_champion known)
     let my_c = input
         .my_champion
@@ -439,6 +455,40 @@ async fn analyze_draft_cmd(state: State<'_, AppState>, input: DraftInput) -> Res
         .filter(|s| !s.is_empty());
     let role = input.my_role.trim().to_lowercase();
 
+    // Parallel OP.GG pairwise matchup fetches for the top 5 candidate picks when enemy laner is known
+    let mut candidate_signals: HashMap<String, CandidateMatchupSignal> = HashMap::new();
+    if let Some(opp) = opp_c {
+        let candidates = candidate_pool_for_role(&input, &records, &masteries, 5);
+        let fetched: Vec<(String, Option<Value>)> = stream::iter(candidates.into_iter().map(|c| {
+            let opgg = state.opgg.clone();
+            let role_c = role.clone();
+            let opp_s = opp.to_string();
+            async move {
+                let res = opgg.matchup(&c, &opp_s, &role_c).await.ok();
+                (c, res)
+            }
+        }))
+        .buffer_unordered(5)
+        .collect()
+        .await;
+
+        for (champ, maybe_mu) in fetched {
+            if let Some(mu) = maybe_mu {
+                let wr = mu["headToHead"]["winRate"].as_f64();
+                let games = mu["headToHead"]["games"].as_i64().unwrap_or(0);
+                let adv = mu["laneAdvantage"].as_str().map(String::from);
+                candidate_signals.insert(
+                    norm_champ(&champ),
+                    CandidateMatchupSignal {
+                        head_to_head_wr: wr,
+                        head_to_head_games: games,
+                        lane_advantage: adv,
+                    },
+                );
+            }
+        }
+    }
+
     let opgg_data = match (my_c, opp_c) {
         (Some(me), Some(opp)) => match state.opgg.matchup(me, opp, &role).await {
             Ok(v) => Some(v),
@@ -448,7 +498,14 @@ async fn analyze_draft_cmd(state: State<'_, AppState>, input: DraftInput) -> Res
         _ => None,
     };
 
-    let mut result = draft::analyze_draft(&input, &records, opgg_data.as_ref(), &active_focuses);
+    let mut result = draft::analyze_draft(
+        &input,
+        &records,
+        &masteries,
+        opgg_data.as_ref(),
+        &candidate_signals,
+        &active_focuses,
+    );
     if let Some(opgg) = opgg_data {
         result["opgg"] = opgg;
     }
@@ -523,7 +580,7 @@ async fn import_runes_cmd(
         .unwrap_or_else(|| vec![5005, 5008, 5001]);
     perks.extend(shards);
 
-    let page_name = format!("lol-coach: {}", req.champion);
+    let page_name = format!("Tact: {}", req.champion);
     let msg = lcu::import_runes(&page_name, primary_style, sub_style, &perks).await?;
     Ok(json!({ "ok": true, "message": msg }))
 }
@@ -579,8 +636,9 @@ async fn get_overlay_state(app: AppHandle, state: State<'_, AppState>) -> Result
         .unwrap_or(false);
     let click_through = *state.overlay_click_through.lock().await;
     let is_mock = *state.overlay_mock.lock().await;
+    let scenario = state.overlay_mock_scenario.lock().await.clone();
     let hud = if is_mock {
-        Some(live_client::mock_snapshot())
+        Some(live_client::mock_snapshot(&scenario))
     } else {
         state.latest_hud.lock().await.clone()
     };
@@ -588,6 +646,7 @@ async fn get_overlay_state(app: AppHandle, state: State<'_, AppState>) -> Result
         "visible": visible,
         "clickThrough": click_through,
         "isMock": is_mock,
+        "mockScenario": scenario,
         "hud": hud,
     }))
 }
@@ -598,11 +657,16 @@ async fn set_overlay_visible(
     state: State<'_, AppState>,
     visible: bool,
     mock: Option<bool>,
+    scenario: Option<String>,
 ) -> Result<Value, String> {
     if let Some(m) = mock {
         *state.overlay_mock.lock().await = m;
     }
+    if let Some(sc) = scenario {
+        *state.overlay_mock_scenario.lock().await = sc;
+    }
     let is_mock = *state.overlay_mock.lock().await;
+    let active_scenario = state.overlay_mock_scenario.lock().await.clone();
     // When opening in preview/mock mode, unlock click-through so the user can immediately drag it.
     let click_through = if visible && is_mock {
         *state.overlay_click_through.lock().await = false;
@@ -612,9 +676,14 @@ async fn set_overlay_visible(
     };
     apply_overlay_visibility(&app, visible, click_through);
     if visible && is_mock {
-        let _ = app.emit("live-hud", live_client::mock_snapshot());
+        let _ = app.emit("live-hud", live_client::mock_snapshot(&active_scenario));
     }
-    Ok(json!({ "visible": visible, "clickThrough": click_through, "isMock": is_mock }))
+    Ok(json!({
+        "visible": visible,
+        "clickThrough": click_through,
+        "isMock": is_mock,
+        "mockScenario": active_scenario,
+    }))
 }
 
 #[tauri::command]
@@ -632,6 +701,45 @@ async fn toggle_overlay_click_through(
         .unwrap_or(false);
     apply_overlay_visibility(&app, visible, click_through);
     Ok(json!({ "visible": visible, "clickThrough": click_through }))
+}
+
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> Result<Value, String> {
+    let current = app.package_info().version.to_string();
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater unavailable: {e}"))?;
+    match updater.check().await {
+        Ok(Some(upd)) => Ok(json!({
+            "available": true,
+            "currentVersion": current,
+            "version": upd.version,
+            "notes": upd.body.unwrap_or_default(),
+        })),
+        Ok(None) => Ok(json!({
+            "available": false,
+            "currentVersion": current,
+        })),
+        Err(e) => Err(format!("Could not check for updates: {e}")),
+    }
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<Value, String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater unavailable: {e}"))?;
+    let Some(upd) = updater
+        .check()
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?
+    else {
+        return Ok(json!({ "installed": false, "message": "Already up to date." }));
+    };
+    upd.download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("Update installation failed: {e}"))?;
+    app.restart();
 }
 
 #[tauri::command]
@@ -809,7 +917,7 @@ fn spawn_background_watchers(
                                 let _ = app_lcu
                                     .notification()
                                     .builder()
-                                    .title("lol-coach — Match Ready")
+                                    .title("Tact — Match Ready")
                                     .body(body)
                                     .show();
                             }
@@ -907,9 +1015,11 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(state)
         .setup(move |app| {
-            let show_i = MenuItem::with_id(app, "show", "Open lol-coach", true, None::<&str>)?;
+            let show_i = MenuItem::with_id(app, "show", "Open Tact", true, None::<&str>)?;
             let overlay_i = MenuItem::with_id(
                 app,
                 "toggle_overlay",
@@ -918,13 +1028,13 @@ pub fn run() {
                 None::<&str>,
             )?;
             let refresh_i = MenuItem::with_id(app, "refresh", "Refresh Matches", true, None::<&str>)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Quit lol-coach", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Quit Tact", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &overlay_i, &refresh_i, &quit_i])?;
 
             let ct_for_tray = tray_ct.clone();
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
-                .tooltip("lol-coach")
+                .tooltip("Tact")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(w) = app.get_webview_window("main") {
@@ -1005,6 +1115,8 @@ pub fn run() {
             get_overlay_state,
             set_overlay_visible,
             toggle_overlay_click_through,
+            check_for_update,
+            install_update,
             get_live_game,
             set_rank_goal,
             clear_rank_goal,
@@ -1014,5 +1126,5 @@ pub fn run() {
             stop_chat,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running lol-coach desktop app");
+        .expect("error while running Tact desktop app");
 }

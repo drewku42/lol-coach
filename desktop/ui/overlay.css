@@ -113,6 +113,69 @@ html, body {
 .fchip.pass { border-color: rgba(46, 229, 112, 0.5); color: #6ef29c; }
 .fchip.miss { border-color: rgba(245, 182, 35, 0.55); color: #ffd064; }
 
+.next-buy {
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(216, 174, 86, 0.38);
+  border-left: 3px solid #d8ae56;
+  background: rgba(216, 174, 86, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.next-buy.high {
+  border-color: rgba(255, 100, 105, 0.42);
+  border-left-color: #ff6469;
+  background: rgba(255, 100, 105, 0.09);
+}
+.next-buy-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.next-tag {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(216, 174, 86, 0.22);
+  color: #f3d284;
+  flex: none;
+}
+.next-buy.high .next-tag {
+  background: rgba(255, 100, 105, 0.22);
+  color: #ff9a9e;
+}
+.next-item {
+  font-weight: 700;
+  font-size: 11.5px;
+  color: #eef2f7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.next-cost {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #c8d3e3;
+  flex: none;
+}
+.next-cost.ready {
+  background: rgba(46, 229, 112, 0.2);
+  color: #6ef29c;
+}
+.next-reason {
+  font-size: 10.5px;
+  color: #c8d3e3;
+  line-height: 1.32;
+}
+
 .nudges { display: flex; flex-direction: column; gap: 5px; }
 .nudge {
   padding: 6px 8px;

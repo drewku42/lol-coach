@@ -1,7 +1,7 @@
 [package]
 name = "lol-coach"
-version = "0.5.0"
-description = "Native League of Legends coaching desktop app backed by the Riot API, OP.GG, and the local League Client."
+version = "0.6.0"
+description = "Tact — ultra-light native Rust League of Legends companion with single-monitor HUD, Draft AI, 1-click LCU import, and live build pivots."
 authors = ["drewku42"]
 license = "MIT"
 edition = "2021"
@@ -19,6 +19,8 @@ tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-ap
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

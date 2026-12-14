@@ -25,7 +25,7 @@ function applyMode({ clickThrough }) {
 
 function renderHud(snap) {
   if (!snap || !snap.active) {
-    champEl.textContent = 'lol-coach HUD';
+    champEl.textContent = 'Tact HUD';
     clockEl.textContent = '--:--';
     mockEl.hidden = true;
     bodyEl.innerHTML = '<div class="muted small">Waiting for active League match (127.0.0.1:2999)…</div>';
@@ -39,6 +39,17 @@ function renderHud(snap) {
   const laneCls = snap.laneGoldDiff == null ? '' : snap.laneGoldDiff >= 300 ? 'good' : snap.laneGoldDiff <= -300 ? 'bad' : '';
   const teamCls = snap.teamGoldDiff >= 500 ? 'good' : snap.teamGoldDiff <= -500 ? 'bad' : '';
   const csCls = snap.role === 'support' ? '' : snap.csPerMin >= 7.0 ? 'good' : snap.csPerMin >= 6.0 ? '' : 'warn';
+
+  const nextBuyHtml = snap.nextBuy
+    ? `<div class="next-buy ${esc(snap.nextBuy.priority || 'medium')}">
+        <div class="next-buy-head">
+          <span class="next-tag">${esc(snap.nextBuy.tag || 'PIVOT')}</span>
+          <span class="next-item">${esc(snap.nextBuy.item)}</span>
+          <span class="next-cost ${snap.nextBuy.canAfford ? 'ready' : ''}">${snap.nextBuy.cost ? `${snap.nextBuy.cost}g` : ''}${snap.nextBuy.canAfford ? ' · BUY' : ''}</span>
+        </div>
+        <div class="next-reason">${esc(snap.nextBuy.reason)}</div>
+      </div>`
+    : '';
 
   const focusesHtml = (snap.focuses || []).length
     ? `<div class="focus-row">${snap.focuses.map((f) => `<span class="fchip ${f.passing ? 'pass' : 'miss'}">${f.passing ? '✓' : '•'} ${esc(f.title)} (${f.current}/${f.threshold})</span>`).join('')}</div>`
@@ -71,6 +82,7 @@ function renderHud(snap) {
         <div class="sub">Vis ${snap.wardScore} · ${snap.hasControlWard ? 'CW ✓' : 'No CW'}</div>
       </div>
     </div>
+    ${nextBuyHtml}
     ${focusesHtml}
     ${nudgesHtml}
   `;

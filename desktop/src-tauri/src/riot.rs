@@ -22,6 +22,21 @@ pub struct ResolvedPlayer {
     pub region: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChampionMastery {
+    pub champion_id: i64,
+    pub champion: String,
+    pub level: i64,
+    pub points: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedMastery {
+    fetched_at: u64,
+    entries: Vec<ChampionMastery>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct StaticIcons {
@@ -471,6 +486,62 @@ impl RiotClient {
             true,
         )
         .await
+    }
+
+    pub async fn champion_masteries(
+        &self,
+        player: &ResolvedPlayer,
+        count: usize,
+    ) -> Result<Vec<ChampionMastery>, String> {
+        let cache_key = format!("{}-{}", player.platform, player.puuid);
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        if let Some(cached) = self.read_cache::<CachedMastery>("mastery", &cache_key) {
+            if now_ms.saturating_sub(cached.fetched_at) < 12 * 3600 * 1000 {
+                return Ok(cached.entries);
+            }
+        }
+        let raw = self
+            .request(
+                &player.platform,
+                &format!(
+                    "/lol/champion-mastery/v4/champion-masteries/by-puuid/{}/top",
+                    player.puuid
+                ),
+                &[("count", count.to_string())],
+                true,
+            )
+            .await?
+            .unwrap_or(Value::Array(vec![]));
+        let static_data = self.static_data().await;
+        let entries: Vec<ChampionMastery> = raw
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|m| {
+                        let cid = m["championId"].as_i64()?;
+                        let name = static_data.champions.get(&cid.to_string())?.clone();
+                        Some(ChampionMastery {
+                            champion_id: cid,
+                            champion: name,
+                            level: m["championLevel"].as_i64().unwrap_or(0),
+                            points: m["championPoints"].as_i64().unwrap_or(0),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.write_cache(
+            "mastery",
+            &cache_key,
+            &CachedMastery {
+                fetched_at: now_ms,
+                entries: entries.clone(),
+            },
+        );
+        Ok(entries)
     }
 
     pub async fn static_data(&self) -> StaticData {
